@@ -13,7 +13,7 @@ process.env.OPENCODE_GO_SESSION = process.env.OPENCODE_GO_SESSION || "agentmemor
 
 const provider = new OpenCodeGoProvider(
   key,
-  process.env.OPENCODE_GO_MODEL || "subq-savant-1.5",
+  process.env.OPENCODE_GO_MODEL || "beam-contributor#max",
   256,
 );
 
