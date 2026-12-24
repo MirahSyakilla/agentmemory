@@ -9,6 +9,8 @@ import { MinimaxProvider } from "./minimax.js";
 import { NoopProvider } from "./noop.js";
 import { OpenAIProvider } from "./openai.js";
 import { OpenRouterProvider } from "./openrouter.js";
+import { GeminiProvider, geminiModelChain, geminiApiKeyChain } from "./gemini-llm.js";
+import { OpenCodeGoProvider } from "./opencode-go.js";
 import { ResilientProvider } from "./resilient.js";
 import { FallbackChainProvider } from "./fallback-chain.js";
 import { getEnvVar, getProviderKey } from "../config.js";
@@ -33,6 +35,8 @@ function defaultModelFor(providerType: ProviderConfig["provider"]): string {
       return getEnvVar("ANTHROPIC_MODEL") || "claude-sonnet-5";
     case "gemini":
       return getEnvVar("GEMINI_MODEL") || "gemini-3.7-flash";
+    case "opencode-go":
+      return getEnvVar("OPENCODE_GO_MODEL") || "subq-savant-1.4-free";
     case "openrouter":
       return getEnvVar("OPENROUTER_MODEL") || "anthropic/claude-sonnet-5";
     case "minimax":
@@ -65,6 +69,7 @@ export function extractionProviderIdentity(config: ProviderConfig, fallbacks: Fa
       includeReasoning: getEnvVar("OPENROUTER_INCLUDE_REASONING"),
       retryIncomplete: getEnvVar("OPENROUTER_RETRY_INCOMPLETE"),
     },
+    "opencode-go": names.has("opencode-go") && getEnvVar("OPENCODE_GO_SESSION"),
   };
 }
 
@@ -116,19 +121,25 @@ function createBaseProvider(config: ProviderConfig): MemoryProvider {
         config.maxTokens,
         config.baseURL,
       );
+    case "opencode-go":
+      return new OpenCodeGoProvider(
+        requireEnvVar("OPENCODE_GO_API_KEY"),
+        config.model,
+        config.maxTokens,
+      );
     case "gemini": {
       const geminiKey =
         getProviderKey("GEMINI_API_KEY") || getProviderKey("GOOGLE_API_KEY");
-      if (!geminiKey) {
+      const geminiKeys = geminiApiKeyChain(geminiKey);
+      if (geminiKeys.length === 0) {
         throw new Error(
-          "GEMINI_API_KEY (or GOOGLE_API_KEY) is required for the gemini provider",
+          "GEMINI_API_KEY (or GEMINI_API_KEY_2/_3 / GOOGLE_API_KEY) is required for the gemini provider",
         );
       }
-      return new OpenRouterProvider(
-        geminiKey,
-        config.model,
+      return new GeminiProvider(
+        geminiKeys,
+        geminiModelChain(config.model),
         config.maxTokens,
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
       );
     }
     case "openrouter":
