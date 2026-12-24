@@ -116,19 +116,21 @@ export class OpenRouterProvider implements MemoryProvider {
   private reasoningEffort?: string;
   private includeReasoning?: boolean;
   private extraHeaders: Record<string, string>;
+  private extraBody: Record<string, unknown>;
 
   constructor(
     apiKey: string,
     model: string,
     maxTokens: number,
     baseUrl: string,
-    opts?: { name?: string; headers?: Record<string, string> },
+    opts?: { name?: string; headers?: Record<string, string>; body?: Record<string, unknown> },
   ) {
     this.apiKey = apiKey;
     this.model = model;
     this.maxTokens = maxTokens;
     this.baseUrl = baseUrl;
     this.extraHeaders = opts?.headers ?? {};
+    this.extraBody = opts?.body ?? {};
     this.isOpenRouter = new URL(baseUrl).hostname === "openrouter.ai";
     this.name = opts?.name || (this.isOpenRouter ? "openrouter" : "gemini");
     const retrySetting = getEnvVar("OPENROUTER_RETRY_INCOMPLETE")?.trim().toLowerCase();
@@ -234,6 +236,7 @@ export class OpenRouterProvider implements MemoryProvider {
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
+      ...this.extraBody,
     };
     if (this.reasoningEffort || this.includeReasoning !== undefined) {
       body.reasoning = {

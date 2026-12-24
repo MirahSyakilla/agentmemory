@@ -346,7 +346,7 @@ function detectProvider(env: Record<string, string>): ProviderConfig {
       case "opencode-go":
         return {
           provider: "opencode-go",
-          model: env["OPENCODE_GO_MODEL"] || "subq-savant-1.5",
+          model: env["OPENCODE_GO_MODEL"] || "beam-contributor#max",
           maxTokens,
         };
       case "openrouter": {
