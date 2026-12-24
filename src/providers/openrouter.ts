@@ -115,19 +115,22 @@ export class OpenRouterProvider implements MemoryProvider {
   private retryIncomplete: boolean;
   private reasoningEffort?: string;
   private includeReasoning?: boolean;
+  private extraHeaders: Record<string, string>;
 
   constructor(
     apiKey: string,
     model: string,
     maxTokens: number,
     baseUrl: string,
+    opts?: { name?: string; headers?: Record<string, string> },
   ) {
     this.apiKey = apiKey;
     this.model = model;
     this.maxTokens = maxTokens;
     this.baseUrl = baseUrl;
+    this.extraHeaders = opts?.headers ?? {};
     this.isOpenRouter = new URL(baseUrl).hostname === "openrouter.ai";
-    this.name = this.isOpenRouter ? "openrouter" : "gemini";
+    this.name = opts?.name || (this.isOpenRouter ? "openrouter" : "gemini");
     const retrySetting = getEnvVar("OPENROUTER_RETRY_INCOMPLETE")?.trim().toLowerCase();
     this.retryIncomplete =
       this.isOpenRouter && retrySetting !== "false" && retrySetting !== "0";
@@ -249,6 +252,7 @@ export class OpenRouterProvider implements MemoryProvider {
           ...(this.isOpenRouter
             ? { "HTTP-Referer": "https://github.com/rohitg00/agentmemory" }
             : {}),
+          ...this.extraHeaders,
         },
         body: JSON.stringify(body),
       },

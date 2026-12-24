@@ -39,10 +39,19 @@ export function getCompressionTimeoutMs(): number {
 const DEFAULT_COMPRESS_CONCURRENCY = 4;
 const MAX_WAITING_COMPRESSIONS = 1000;
 
+function parseCompressConcurrency(raw: string | undefined): number | null {
+  const value = raw?.trim() ?? "";
+  const n = /^\d+$/.test(value) ? Number(value) : 0;
+  return n >= 1 && n <= 64 ? n : null;
+}
+
 export function getCompressConcurrency(): number {
-  const raw = process.env.AGENTMEMORY_COMPRESS_CONCURRENCY?.trim() ?? "";
-  const n = /^\d+$/.test(raw) ? Number(raw) : 0;
-  return n >= 1 && n <= 64 ? n : DEFAULT_COMPRESS_CONCURRENCY;
+  // AGENTMEMORY_AUTO_COMPRESS_CONCURRENCY is the local alias for bounding
+  // auto-compress LLM calls; AGENTMEMORY_COMPRESS_CONCURRENCY remains upstream's
+  // setting and takes effect when the alias is unset.
+  return parseCompressConcurrency(process.env.AGENTMEMORY_AUTO_COMPRESS_CONCURRENCY)
+    ?? parseCompressConcurrency(process.env.AGENTMEMORY_COMPRESS_CONCURRENCY)
+    ?? DEFAULT_COMPRESS_CONCURRENCY;
 }
 
 type CompressRequest = { queued?: boolean; observationId: string; sessionId: string; raw?: RawObservation; expectedRevision?: string; scope?: { project?: string; agentId?: string } };

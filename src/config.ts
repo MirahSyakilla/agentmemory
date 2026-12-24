@@ -162,19 +162,33 @@ function warnIfPremiumModel(env: Record<string, string>, envName: string, model:
   );
 }
 
-export const LLM_PROVIDER_NAMES = ["anthropic", "openai", "gemini", "openrouter", "minimax"] as const;
+export const LLM_PROVIDER_NAMES = ["anthropic", "openai", "gemini", "opencode-go", "openrouter", "minimax"] as const;
 export type LlmProviderName = (typeof LLM_PROVIDER_NAMES)[number];
 
 export const LLM_PROVIDER_KEYS: Record<LlmProviderName, readonly string[]> = {
   anthropic: ["ANTHROPIC_API_KEY"],
   openai: ["OPENAI_API_KEY"],
-  gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  gemini: [
+    "GEMINI_API_KEY",
+    "GEMINI_API_KEY_2",
+    "GEMINI_API_KEY_3",
+    "GEMINI_API_KEY_4",
+    "GEMINI_API_KEYS",
+    "GOOGLE_API_KEY",
+  ],
+  "opencode-go": ["OPENCODE_GO_API_KEY"],
   openrouter: ["OPENROUTER_API_KEY"],
   minimax: ["MINIMAX_API_KEY"],
 };
 
 export const REMOTE_EMBEDDING_PROVIDER_KEYS: Record<string, readonly string[]> = {
-  gemini: ["GEMINI_API_KEY"],
+  gemini: [
+    "GEMINI_API_KEY",
+    "GEMINI_API_KEY_2",
+    "GEMINI_API_KEY_3",
+    "GEMINI_API_KEY_4",
+    "GEMINI_API_KEYS",
+  ],
   openai: ["OPENAI_API_KEY", "OPENAI_EMBEDDING_API_KEY"],
   voyage: ["VOYAGE_API_KEY"],
   cohere: ["COHERE_API_KEY"],
@@ -208,8 +222,19 @@ function embeddingClaimedKeys(env: Record<string, string | undefined>): readonly
 }
 
 function unclaimedChatKey(env: Record<string, string | undefined>, name: LlmProviderName, claimed: readonly string[]): string | undefined {
+  // Gemini rotation keys are one logical credential chain: when embeddings
+  // claim any of them, none of the chain's keys may implicitly enable chat.
+  const chain = name === "gemini" ? (REMOTE_EMBEDDING_PROVIDER_KEYS.gemini ?? []) : [];
+  const chainClaimed = name === "gemini" && chain.some((k) => claimed.includes(k));
+  // Match upstream's first-real-key semantics: if embeddings claim the first
+  // key (or any key in the Gemini rotation chain), do not implicitly fall
+  // through to a secondary chat key. Explicit AGENTMEMORY_LLM_PROVIDER works.
   const chatKey = LLM_PROVIDER_KEYS[name].find((k) => isRealProviderKey(env, k));
-  return chatKey && !claimed.includes(chatKey) ? chatKey : undefined;
+  if (!chatKey) return undefined;
+  if (claimed.includes(chatKey)) return undefined;
+  if (chainClaimed && chain.includes(chatKey)) return undefined;
+  return chatKey;
+  return chatKey;
 }
 
 type LlmChoice =
@@ -283,7 +308,7 @@ function detectProvider(env: Record<string, string>): ProviderConfig {
         : pc.dim(
             "[agentmemory] No LLM provider chosen, so agentmemory runs zero-LLM: no LLM compression or summaries, and no session content leaves this machine for an LLM. " +
               "Search uses BM25 plus any embedding provider you set with EMBEDDING_PROVIDER (EMBEDDING_PROVIDER=local runs on-device). " +
-              "To turn on LLM summaries, set AGENTMEMORY_LLM_PROVIDER (anthropic, openai, gemini, openrouter or minimax) and that provider's key in ~/.agentmemory/.env.\n",
+              "To turn on LLM summaries, set AGENTMEMORY_LLM_PROVIDER (anthropic, openai, gemini, opencode-go, openrouter or minimax) and that provider's key in ~/.agentmemory/.env.\n",
           ),
     );
     return { provider: "noop", model: "noop", maxTokens };
@@ -305,13 +330,25 @@ function detectProvider(env: Record<string, string>): ProviderConfig {
           baseURL: env["ANTHROPIC_BASE_URL"],
         };
       case "gemini":
-        if (!hasRealKey(env["GEMINI_API_KEY"])) {
+        if (
+          !hasRealKey(env["GEMINI_API_KEY"]) &&
+          !["GEMINI_API_KEY_2", "GEMINI_API_KEY_3", "GEMINI_API_KEY_4", "GEMINI_API_KEYS"].some(
+            (k) => hasRealKey(env[k]),
+          ) &&
+          hasRealKey(env["GOOGLE_API_KEY"])
+        ) {
           process.stderr.write(
             "[agentmemory] GOOGLE_API_KEY detected — treating as GEMINI_API_KEY. " +
               "Set GEMINI_API_KEY in ~/.agentmemory/.env to silence this warning.\n",
           );
         }
         return { provider: "gemini", model: env["GEMINI_MODEL"] || "gemini-3.7-flash", maxTokens };
+      case "opencode-go":
+        return {
+          provider: "opencode-go",
+          model: env["OPENCODE_GO_MODEL"] || "subq-savant-1.5",
+          maxTokens,
+        };
       case "openrouter": {
         const model = env["OPENROUTER_MODEL"] || "anthropic/claude-sonnet-5";
         warnIfPremiumModel(env, "OPENROUTER_MODEL", model);
@@ -770,6 +807,7 @@ export function getStandalonePersistPath(): string {
 const VALID_PROVIDERS = new Set([
   "anthropic",
   "gemini",
+  "opencode-go",
   "openrouter",
   "agent-sdk",
   "minimax",
