@@ -530,7 +530,8 @@ export function registerObserveFunction(
         // With an external durable lexical store (Tantivy), per-observation
         // add/commit on a ~1M-doc index costs ~1s; the external index is
         // reconciled in bulk instead of on the capture hot path.
-        if (!getLexicalStore()) getSearchIndex().add(synthetic);
+        const externalLexical = typeof getLexicalStore === "function" ? getLexicalStore() : null;
+        if (!externalLexical) getSearchIndex().add(synthetic);
         scheduleIndexSave();
         await indexCapture(synthetic);
         emitLiveEvent({
