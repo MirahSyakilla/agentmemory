@@ -48,6 +48,16 @@ export interface HybridSearchRequest {
 export class HybridSearch {
   private graphRetrieval: GraphRetrieval;
   private lastGraphTimeoutWarningAt = -Infinity;
+  private readonly queryEmbeddingCache = new Map<
+    string,
+    { provider: string; embedding: Float32Array; expiresAt: number }
+  >();
+  private readonly queryEmbeddingInFlight = new Map<
+    string,
+    Promise<Float32Array>
+  >();
+  private readonly queryEmbeddingCacheTtlMs = 5 * 60 * 1000;
+  private readonly queryEmbeddingCacheMaxEntries = 256;
 
   constructor(
     private bm25: SearchIndex,
@@ -111,6 +121,41 @@ export class HybridSearch {
     return this.rerankResults(query, combined, limit);
   }
 
+  private async getQueryEmbedding(query: string): Promise<Float32Array> {
+    if (!this.embeddingProvider) throw new Error("embedding provider unavailable");
+    const now = Date.now();
+    const key = query.trim().replace(/\s+/g, " ").toLowerCase();
+    const providerKey = `${this.embeddingProvider.name}:${this.embeddingProvider.dimensions}`;
+    const inFlightKey = `${providerKey}\0${key}`;
+    const cached = this.queryEmbeddingCache.get(key);
+    if (cached && cached.provider === providerKey && cached.expiresAt > now) {
+      return cached.embedding;
+    }
+    const inFlight = this.queryEmbeddingInFlight.get(inFlightKey);
+    if (inFlight) return inFlight;
+    const pending = this.embeddingProvider
+      .embed(query)
+      .then((embedding) => {
+        this.queryEmbeddingCache.delete(key);
+        this.queryEmbeddingCache.set(key, {
+          provider: providerKey,
+          embedding,
+          expiresAt: now + this.queryEmbeddingCacheTtlMs,
+        });
+        while (this.queryEmbeddingCache.size > this.queryEmbeddingCacheMaxEntries) {
+          const oldest = this.queryEmbeddingCache.keys().next().value;
+          if (!oldest) break;
+          this.queryEmbeddingCache.delete(oldest);
+        }
+        return embedding;
+      })
+      .finally(() => {
+        this.queryEmbeddingInFlight.delete(inFlightKey);
+      });
+    this.queryEmbeddingInFlight.set(inFlightKey, pending);
+    return pending;
+  }
+
   private async tripleStreamSearch(
     query: string,
     limit: number,
@@ -144,39 +189,16 @@ export class HybridSearch {
     }> = [];
     let queryEmbedding: Float32Array | null = null;
 
-    if (this.vectorStore && this.embeddingProvider && this.vectorStore.size > 0) {
+    if ((this.vectorStore || this.vector) && this.embeddingProvider && (this.vectorStore?.size || this.vector?.size)) {
       try {
-        if (request) {
-          if (!request.embedding || request.embedding.query !== query) {
-            request.embedding = { query, value: this.embeddingProvider.embed(query) };
-          }
-          queryEmbedding = await request.embedding.value;
-        } else {
-          queryEmbedding = await this.embeddingProvider.embed(query);
+        queryEmbedding = await this.getQueryEmbedding(query);
+        if (this.vectorStore) {
+          vectorResults = await this.vectorStore.search(queryEmbedding, poolLimit);
+        } else if (this.vector) {
+          vectorResults = this.vector.search(
+            queryEmbedding, poolLimit, targetLayer, (id) => this.bm25.layerOf(id), request?.accepts,
+          );
         }
-        vectorResults = await this.vectorStore.search(queryEmbedding, poolLimit);
-      } catch {
-        // fall through to BM25-only
-      }
-    } else if (this.vector && this.embeddingProvider && this.vector.size > 0) {
-      try {
-        if (request) {
-          if (!request.embedding || request.embedding.query !== query) {
-            request.embedding = { query, value: this.embeddingProvider.embed(query) };
-          }
-          const embedding = request.embedding;
-          try {
-            queryEmbedding = await embedding.value;
-          } catch (error) {
-            if (request.embedding === embedding) request.embedding = undefined;
-            throw error;
-          }
-        } else {
-          queryEmbedding = await this.embeddingProvider.embed(query);
-        }
-        vectorResults = this.vector.search(
-          queryEmbedding, poolLimit, targetLayer, (id) => this.bm25.layerOf(id), request?.accepts,
-        );
       } catch {
         // fall through to BM25-only
       }
