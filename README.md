@@ -150,29 +150,29 @@ The Overview page shows five cards:
 | Context saved | Rough token savings estimate, see below |
 | Cost saved | Rough input token cost savings for four models, see below |
 
-### Why Context saved shows 41 percent
+### Why Context saved shows 96.8 percent
 
-The viewer calculates it with this simple formula over the **100 most recently loaded sessions only**, not the whole 1,703 session corpus:
+The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store:
 
 ```text
-full = sum(session.observationCount * 80)
-injected = sum(min(2000, session.observationCount * 80))
+full = sum(all sessions: observationCount * 80)
+injected = sum(all sessions: min(2000, observationCount * 80))
 saved = full - injected
 percent = saved / full
 ```
 
-So 41 percent and about 48,400 tokens mean: for those 100 loaded sessions, injecting a 2,000 token compact memory context instead of replaying every observation at an assumed 80 tokens each would save about 48,400 input tokens. It is a rough planning number, not a measured bill and not a whole corpus total. The tooltip in the viewer says the same.
+With 903,923 observations across 1,715 sessions, that is about 72.3 million assumed replay tokens minus about 2.3 million injected context tokens, so roughly 70.0 million saved tokens, or 96.8 percent. It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
 ### Cost saved card
 
-The new cell to the right of Context saved converts the same estimated saved tokens into input token cost, using current per million input rates:
+The cell to the right of Context saved converts the same whole corpus saved tokens into input token cost, using current per million input rates:
 
-| Model | Input rate per 1M | Example at 48,400 saved tokens |
+| Model | Input rate per 1M | Whole corpus estimate at 70.0M saved tokens |
 | --- | ---: | ---: |
-| GPT 6.3 Astra | $8.00 | $0.39 |
-| Google 4 Carbon | $4.00 | $0.19 |
-| Claude Opus 5.6 | $4.00 | $0.19 |
-| DeepSeek v4.1 Flash Latest | $0.15 | $0.007 |
+| GPT 6.3 Astra | $8.00 | $560.03 |
+| Google 4 Carbon | $4.00 | $280.01 |
+| Claude Opus 5.6 | $4.00 | $280.01 |
+| DeepSeek v4.1 Flash Latest | $0.15 | $10.50 |
 
 This excludes cached input discounts and long context surcharges (Astra doubles input cost above 272k tokens). It scales linearly with the saved token estimate above.
 
@@ -191,7 +191,7 @@ curl -X POST -H "Authorization: Bearer $AGENTMEMORY_SECRET" \
   http://127.0.0.1:3111/agentmemory/graph/index/migrate
 ```
 
-Then check `GET /agentmemory/graph/index` until `ready` is true. See the [operations guide](docs/fork-operations.md) for the full procedure.
+While a migration runs, the fork viewer polls `/agentmemory/graph/index` every 10 seconds and shows a stage label ("Discovering records…" or "Building graph index…"), a progress bar, processed versus total records, node and edge counts, and an ETA based on recent progress. Check `GET /agentmemory/graph/index` until `ready` is true. See the [operations guide](docs/fork-operations.md) for the full procedure.
 
 ## MCP surface
 

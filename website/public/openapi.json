@@ -91,6 +91,10 @@
       "description": "Endpoints under /agentmemory/context"
     },
     {
+      "name": "context-estimate",
+      "description": "Endpoints under /agentmemory/context-estimate"
+    },
+    {
       "name": "counts",
       "description": "Endpoints under /agentmemory/counts"
     },
@@ -2442,6 +2446,58 @@
           },
           "415": {
             "description": "Content-Type must be application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agentmemory/context-estimate": {
+      "get": {
+        "operationId": "getContextEstimate",
+        "summary": "GET /agentmemory/context-estimate",
+        "description": "GET /agentmemory/context-estimate. Handled by the iii function `api::context-estimate`. Requires the bearer secret.",
+        "tags": [
+          "context-estimate"
+        ],
+        "parameters": [
+          {
+            "name": "tokenBudget",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "JSON result. Its shape follows the function the endpoint calls."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin not allowed, or forbidden",
             "content": {
               "application/json": {
                 "schema": {

@@ -1677,6 +1677,50 @@ export function registerApiTriggers(
     config: { api_path: "/agentmemory/sessions", http_method: "GET" },
   });
 
+  // Whole-corpus context and cost estimate for the Overview cards.
+  // Uses the same simple model as the viewer used to run on its 100 loaded
+  // sessions: 80 tokens per observation, capped at tokenBudget per session.
+  sdk.registerFunction("api::context-estimate",
+    async (req: HttpRequest): Promise<Response> => {
+      const authErr = checkAuth(req, secret);
+      if (authErr) return authErr;
+      const rawBudget = Number.parseInt(String(req.query_params?.["tokenBudget"] ?? "2000"), 10);
+      const tokenBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? Math.min(rawBudget, 100000) : 2000;
+      const tokensPerObservation = 80;
+      const sessions = await kv.list<Session>(KV.sessions);
+      let observations = 0;
+      let full = 0;
+      let injected = 0;
+      for (const session of sessions) {
+        const count = Math.max(0, Number(session?.observationCount) || 0);
+        observations += count;
+        const sessionFull = count * tokensPerObservation;
+        full += sessionFull;
+        injected += Math.min(tokenBudget, sessionFull);
+      }
+      const saved = Math.max(0, full - injected);
+      return {
+        status_code: 200,
+        headers: { "Cache-Control": "no-store" },
+        body: {
+          tokenBudget,
+          tokensPerObservation,
+          observations,
+          sessions: sessions.length,
+          full,
+          injected,
+          saved,
+          percent: full > 0 ? Math.round((saved / full) * 100) : 0,
+        },
+      };
+    },
+  );
+  sdk.registerTrigger({
+    type: "http",
+    function_id: "api::context-estimate",
+    config: { api_path: "/agentmemory/context-estimate", http_method: "GET" },
+  });
+
   sdk.registerFunction("api::observations",
     async (req: HttpRequest): Promise<Response> => {
       const authErr = checkAuth(req, secret);

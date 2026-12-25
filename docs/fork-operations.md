@@ -82,6 +82,8 @@ curl -s -X POST -H "Authorization: Bearer $SEC" \
 
 Check status again until `ready` is true. Legacy graph scope discovery reads complete graph scopes, so run it only when the host is idle. If it stops partway, `POST /agentmemory/graph/index/resume` with `{"allowLegacyScan": true}` continues the job.
 
+While migration is active, the fork viewer polls `/agentmemory/graph/index` every 10 seconds and displays the stage ("Discovering records…" or "Building graph index…"), a progress bar with processed versus total records, node and edge counts, and an ETA derived from recent progress. It does not block the rest of the viewer.
+
 This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j graph nodes, edges and history keys. Without that method, `StateKV.rawListKeys` would query the empty file state worker and find no graph records.
 
 ## Understanding the Overview numbers
@@ -90,13 +92,13 @@ This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j 
 
 These are different kinds of records. `Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. 1,581 long term memories distilled from 903,762 observations across 1,703 sessions is normal for this corpus, especially because consolidation only started producing rows after the LLM provider was enabled. There is no missing data just because the memory count is smaller than the observation count.
 
-**Context saved 41 percent (~48,400 tokens)**
+**Context saved 96.8 percent (~70.0 million tokens)**
 
-The viewer computes this over the **100 most recently loaded sessions only**. It assumes 80 tokens per observation and a 2,000 token injection budget per session, then reports `full - injected` as saved. It is a rough planning estimate, not a full corpus measurement and not an actual API bill. The tooltip now says so.
+The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. It assumes 80 tokens per observation and a 2,000 token injection budget per session, then reports `full - injected` as saved. It is a whole corpus planning estimate (roughly what you would avoid if you replayed every observation instead of injecting compact context), not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
 **Cost saved**
 
-The cell to the right of Context saved multiplies the same saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
+The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). At 70.0 million saved tokens that is about $560.03, $280.01, $280.01 and $10.50. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
 
 **Memory activity**
 

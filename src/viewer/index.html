@@ -498,6 +498,11 @@
     .graph-index-notice .cmd-block { align-items: center; }
     @media (max-width: 780px) {
       .graph-index-notice .cmd-block { display: grid; }
+    .graph-progress-bar { height: 8px; border-radius: 6px; background: var(--border-light); overflow: hidden; margin: 16px 0 10px; }
+    .graph-progress-bar i { display: block; height: 100%; background: var(--accent); border-radius: 6px; transition: width 400ms ease; }
+    .graph-progress-bar.indeterminate i { width: 35%; animation: graph-progress-slide 1.4s ease-in-out infinite; }
+    @keyframes graph-progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+    .graph-progress-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: var(--ink-muted); font-family: var(--font-mono); }
       .graph-toolbar .graph-search { font-size: 16px; }
     }
     .graph-body { display: grid; grid-template-columns: minmax(0, 1fr) 360px; flex: 1 1 auto; min-height: 0; }
@@ -2295,8 +2300,8 @@
       graphEdge: { term: 'Edge', text: 'A relation between two entities, such as "uses", "fixes" or "depends on".' },
       circuitBreaker: { term: 'LLM circuit breaker', text: 'Protects against a failing LLM provider. Closed means calls go through normally. Open means too many recent failures, so calls are paused briefly. Half-open means it is testing whether the provider recovered.' },
       functionCalls: { term: 'Function calls', text: 'How many times agentmemory functions (observe, search, remember, summarize and so on) ran on this store. The totals survive restarts, so old failures stay in them; the recent column says whether a function is failing now.' },
-      contextSaved: { term: 'Context saved (estimate)', text: 'A rough estimate of prompt tokens saved by injecting a compact memory context instead of replaying every observation. It assumes about 80 tokens per observation and a 2,000 token budget per session, and is calculated over the 100 most recently loaded sessions only (not the whole corpus).' },
-      costSaved: { term: 'Cost saved (estimate)', text: 'Rough input-token cost saved by the compact memory context, using the estimated saved tokens above and current per-million input rates: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off-peak DeepSeek API). Excludes cached-input discounts and long-context surcharges.' },
+      contextSaved: { term: 'Context saved (estimate)', text: 'A rough whole corpus estimate of prompt tokens saved by injecting a compact memory context instead of replaying every observation. It assumes about 80 tokens per observation and a 2,000 token injection budget per session, summed over all sessions and all observations in this store. It is an upper bound style planning number, not a measured single-conversation saving or an API bill.' },
+      costSaved: { term: 'Cost saved (estimate)', text: 'Rough input-token cost saved across the whole corpus by the compact memory context, using the estimated saved tokens above and current per-million input rates: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off-peak DeepSeek API). Excludes cached-input discounts and long-context surcharges.' },
       heap: { term: 'Heap', text: 'JavaScript memory the worker is using, compared with the limit it may grow to. Warnings only matter when the process is also large overall.' },
       rss: { term: 'RSS', text: 'Total memory the worker process holds from the operating system, including code and buffers.' },
       eventLoop: { term: 'Event loop delay', text: 'How far behind the worker is in handling work. Under 20 ms is healthy; a large value means it is busy or blocked.' },
@@ -2318,7 +2323,8 @@
     var state = {
       activeTab: 'dashboard',
       dashboard: { loaded: false, setup: 0, range: 0, day: null },
-      graph: { loaded: false, loading: false, dirty: false, nodeMap: {}, edgeMap: {}, degrees: {}, rev: 0, localDegree: null, localDegreeRev: -1, stats: null, hidden: {}, search: '', searchOpen: false, searchIndex: 0, selectedId: null, detail: null, queryError: null, disabledInfo: null, warning: '', truncated: false, totalNodes: 0, totalEdges: 0, requestSeq: 0, searchRequestSeq: 0, resetSeq: 0, generation: undefined, fetches: 0, patches: 0, lastPatchAt: 0, fresh: {}, simStale: false, showUnlinked: false, fileNames: null, fileNameRev: -1, rebuildResult: '' },
+      contextEstimate: null,
+      graph: { loaded: false, loading: false, dirty: false, nodeMap: {}, edgeMap: {}, degrees: {}, rev: 0, localDegree: null, localDegreeRev: -1, stats: null, hidden: {}, search: '', searchOpen: false, searchIndex: 0, selectedId: null, detail: null, queryError: null, disabledInfo: null, warning: '', truncated: false, totalNodes: 0, totalEdges: 0, requestSeq: 0, searchRequestSeq: 0, resetSeq: 0, generation: undefined, fetches: 0, patches: 0, lastPatchAt: 0, fresh: {}, simStale: false, showUnlinked: false, fileNames: null, fileNameRev: -1, rebuildResult: '', migration: null, migrationTimer: null, migrationLast: null },
       memories: { search: '', typeFilter: '', projectFilter: '', agentFilter: '', selectedId: null, nextCursor: null, loadingMore: false, searchIds: null, searchMode: '', searching: false, query: null, facets: null, checked: {}, editing: null, saving: false, pendingId: null, fetches: {}, diffId: null, error: '' },
       sessions: { selectedId: null, autoSelected: false, closed: false, showEmpty: false, nextCursor: null, loadingMore: false, filters: { q: '', project: '', agent: '', status: '' }, query: null, facets: null, detail: null, pendingObs: null, notice: null, summarizing: '' },
       audit: { opFilter: '', selectedIdx: null, from: '', to: '', q: '', query: null, loadingMore: false, exhausted: {}, fresh: {} },
@@ -2837,6 +2843,11 @@
         console.warn('[viewer] API error on ' + path + ':', err);
         return null;
       }
+    }
+    function queryParam(name, fallback) {
+      var match = String(window.location.search || '').match(new RegExp('[?&]' + name + '=([^&]+)'));
+      var n = match ? parseInt(decodeURIComponent(match[1]), 10) : NaN;
+      return Number.isFinite(n) && n > 0 ? n : fallback;
     }
     async function apiGet(path) { return api(path); }
     async function apiPost(path, body, opts) {
@@ -3623,6 +3634,20 @@
         }).join('') + '</section>';
     }
 
+    var contextEstimateRequest = null;
+    function ensureContextEstimate(budget) {
+      if ((state.contextEstimate && state.contextEstimate.tokenBudget === budget) || contextEstimateRequest) return;
+      var req = apiGet('context-estimate?tokenBudget=' + budget);
+      if (!req || typeof req.then !== 'function') return;
+      contextEstimateRequest = req.then(function(res) {
+        contextEstimateRequest = null;
+        if (res && typeof res.saved === 'number') {
+          state.contextEstimate = res;
+          markDirty(['dashboard']);
+        }
+      }).catch(function() { contextEstimateRequest = null; });
+    }
+
     function workspaceOverview(c, sessions) {
       var html = '';
       html += '<div class="section-head"><h2>Across all projects</h2><button class="btn btn-primary" data-action="create-memory">New memory</button></div>';
@@ -3630,10 +3655,11 @@
       html += statCard({ label: 'Memories', help: 'memory', tab: 'memories', value: fmtNum(c.latestMemories), sub: fmtNum(c.memories) + ' incl. older versions' });
       html += statCard({ label: 'Observations', help: 'observation', tab: 'sessions', value: fmtNum(c.observations), sub: 'across ' + fmtNum(c.sessions) + ' sessions' });
       html += statCard({ label: 'Sessions', help: 'session', tab: 'sessions', value: fmtNum(c.sessions), sub: runningSessionsText() });
-      var tokenBudget = parseInt(new URLSearchParams(window.location.search).get('tokenBudget') || '2000', 10) || 2000;
-      var est = estimateTokenSavings(sessions, tokenBudget);
-      html += statCard({ label: 'Context saved', help: 'contextSaved', tab: 'sessions', value: est.percent + '%', sub: '~' + fmtNum(est.saved) + ' tokens (estimate)' });
-      html += statCard({ label: 'Cost saved', help: 'costSaved', cls: 'cost-card', value: costSavedEstimate(est.saved), sub: 'rough input-token estimate' });
+      var tokenBudget = queryParam('tokenBudget', 2000);
+      ensureContextEstimate(tokenBudget);
+      var est = state.contextEstimate && state.contextEstimate.tokenBudget === tokenBudget ? state.contextEstimate : null;
+      html += statCard({ label: 'Context saved', help: 'contextSaved', tab: 'sessions', value: est ? est.percent + '%' : '…', sub: est ? '~' + fmtNum(est.saved) + ' tokens (whole corpus)' : 'calculating whole corpus…' });
+      html += statCard({ label: 'Cost saved', help: 'costSaved', cls: 'cost-card', value: est ? costSavedEstimate(est.saved) : '…', sub: est ? 'input rate x saved tokens' : 'calculating whole corpus…' });
       html += '</div>';
 
       var memories = latestMemories();
@@ -3974,6 +4000,8 @@
       g.simStale = true;
       if (graphReloadTimer) clearTimeout(graphReloadTimer);
       graphReloadTimer = null;
+      if (g.migrationTimer) clearTimeout(g.migrationTimer);
+      g.migrationTimer = null;
       graphSim.hoverId = null;
       graphSim.drag = null;
       graphSim.nodes = [];
@@ -5029,6 +5057,73 @@
       box.hidden = false;
     }
 
+    var graphMigrationBusy = false;
+    function graphMigrationEta(m) {
+      var last = state.graph.migrationLast;
+      var now = Date.now();
+      if (last && last.state === m.state && last.processed < m.processed && now > last.at) {
+        var rate = (m.processed - last.processed) / ((now - last.at) / 1000);
+        var remain = Math.max(0, (m.total || 0) - (m.processed || 0));
+        if (rate > 0 && remain > 0) {
+          var secs = Math.ceil(remain / rate);
+          if (secs < 60) return secs + 's';
+          var mins = Math.ceil(secs / 60);
+          if (mins < 60) return mins + 'm';
+          return Math.floor(mins / 60) + 'h ' + (mins % 60) + 'm';
+        }
+      }
+      state.graph.migrationLast = { state: m.state, processed: m.processed || 0, at: now };
+      return '';
+    }
+    function pollGraphMigration() {
+      if (graphMigrationBusy) return;
+      graphMigrationBusy = true;
+      apiGet('graph/index').then(function(m) {
+        graphMigrationBusy = false;
+        if (!m || typeof m.state !== 'string') return;
+        state.graph.migration = m;
+        if (state.activeTab === 'graph') renderGraphStage();
+        if (m.state === 'discovering' || m.state === 'building') {
+          state.graph.migrationTimer = setTimeout(pollGraphMigration, 10000);
+        } else {
+          state.graph.migrationTimer = null;
+          if (m.state === 'ready') scheduleGraphReload();
+        }
+      }).catch(function() {
+        graphMigrationBusy = false;
+        state.graph.migrationTimer = setTimeout(pollGraphMigration, 15000);
+      });
+    }
+    function graphMigrationHtml(warning) {
+      var m = state.graph.migration;
+      if (!m) return '';
+      var active = m.state === 'discovering' || m.state === 'building';
+      var title = m.state === 'discovering' ? 'Discovering records…'
+        : m.state === 'building' ? 'Building graph index…'
+        : m.state === 'paused' ? 'Graph index build paused'
+        : m.state === 'ready' ? 'Graph index ready' : 'Checking the graph index';
+      var phase = m.phase ? String(m.phase) : '';
+      var phaseText = phase
+        ? 'Stage: ' + esc(phase.charAt(0).toUpperCase() + phase.slice(1)) + ' records. This runs on the server, you can keep using the rest of the viewer.'
+        : (active ? 'Working through legacy graph scopes on the server.' : esc(warning || 'Graph index is unavailable.'));
+      var pct = m.total > 0 ? Math.min(100, Math.round((m.processed || 0) / m.total * 1000) / 10) : 0;
+      var bar = '<div class="graph-progress-bar' + (active && !m.total ? ' indeterminate' : '') + '"><i style="width:' + (m.total ? pct + '%' : '0') + '"></i></div>';
+      var eta = active && m.total ? graphMigrationEta(m) : '';
+      var meta = [];
+      if (m.total) meta.push(fmtNum(m.processed || 0) + ' / ' + fmtNum(m.total) + ' records (' + pct + '%)');
+      else if (m.processed) meta.push(fmtNum(m.processed) + ' records processed');
+      if (m.nodes) meta.push(fmtNum(m.nodes) + ' nodes');
+      if (m.edges) meta.push(fmtNum(m.edges) + ' edges');
+      if (m.incompleteRecords) meta.push(fmtNum(m.incompleteRecords) + ' incomplete');
+      if (eta) meta.push('ETA ' + esc(eta));
+      if (m.error) meta.push(esc(m.error));
+      return '<div class="card graph-index-notice" role="status"><h2>' + title + '</h2>' +
+        '<p>' + phaseText + '</p>' + bar +
+        '<div class="graph-progress-meta">' + meta.map(function(x) { return '<span>' + x + '</span>'; }).join('') + '</div>' +
+        '<div style="margin-top:18px;"><button type="button" class="btn btn-primary" data-action="graph-retry">Retry</button>' +
+        '<a href="https://github.com/rohitg00/agentmemory/blob/main/docs/reliability/graph-index-migration.md" target="_blank" rel="noopener">Index setup guide &rarr;</a></div></div>';
+    }
+
     function renderGraphStage() {
       var g = state.graph;
       var msg = document.getElementById('graph-stage-msg');
@@ -5047,12 +5142,15 @@
           link: g.disabledInfo.docsHref ? { href: g.disabledInfo.docsHref, text: 'Knowledge graph docs' } : null
         });
       } else if (g.queryError && g.warning) {
-        var statusCommand = 'npx -y @agentmemory/agentmemory@latest graph-index status' + (customPort() ? ' --port ' + restPort() : '');
-        html = '<div class="card graph-index-notice" role="status"><h2>Check the graph index</h2>' +
-          '<p>' + esc(g.warning) + '</p>' + cmdBlock(statusCommand) +
-          '<p>Even a new workspace can need initialization. The status check is read-only. If a migration is needed, plan for a full scan of the stored graph.</p>' +
-          '<div><button type="button" class="btn btn-primary" data-action="graph-retry">Retry</button>' +
-          '<a href="https://github.com/rohitg00/agentmemory/blob/main/docs/reliability/graph-index-migration.md" target="_blank" rel="noopener">Index setup guide &rarr;</a></div></div>';
+        if (!g.migrationTimer && !graphMigrationBusy) pollGraphMigration();
+        html = graphMigrationHtml(g.warning) || (function() {
+          var statusCommand = 'npx -y @agentmemory/agentmemory@latest graph-index status' + (customPort() ? ' --port ' + restPort() : '');
+          return '<div class="card graph-index-notice" role="status"><h2>Check the graph index</h2>' +
+            '<p>' + esc(g.warning) + '</p>' + cmdBlock(statusCommand) +
+            '<p>Even a new workspace can need initialization. The status check is read-only. If a migration is needed, plan for a full scan of the stored graph.</p>' +
+            '<div><button type="button" class="btn btn-primary" data-action="graph-retry">Retry</button>' +
+            '<a href="https://github.com/rohitg00/agentmemory/blob/main/docs/reliability/graph-index-migration.md" target="_blank" rel="noopener">Index setup guide &rarr;</a></div></div>';
+        })();
       } else if (g.queryError) {
         html = emptyState({
           title: 'The graph could not be loaded',
