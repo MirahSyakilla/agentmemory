@@ -79,7 +79,9 @@ describe("Consistency checks", () => {
 
   it("keeps motion and theme selection separate in every GitHub viewer preview", () => {
     const guides = readdirSync(join(ROOT, "READMEs")).filter((name) => /^README\..+\.md$/.test(name));
-    for (const path of ["README.md", ...guides.map((name) => "READMEs/" + name)]) {
+    // The fork README uses its own viewer screenshots instead of upstream's
+    // demo GIF theme switcher; translated upstream READMEs still use it.
+    for (const path of guides.map((name) => "READMEs/" + name)) {
       const pictures = readText(path).match(/<picture>[\s\S]*?<\/picture>/g) ?? [];
       const tour = pictures.find((picture) => picture.includes("assets/demo.gif"));
       // GitHub rewrites the entire query on sources that specify a color scheme.

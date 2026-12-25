@@ -1,5 +1,6 @@
 import neo4j, { type Driver } from "neo4j-driver";
 import type { GraphEdge, GraphNode } from "../types.js";
+import type { StateKVScanPage } from "./backend-kv.js";
 import { logger } from "../logger.js";
 import {
   applyJsonUpdate,
@@ -224,6 +225,49 @@ export class Neo4jGraphKVBackend implements StateKVBackend {
 
   async list<T = unknown>(scope: string): Promise<T[]> {
     return this.listInternal<T>(scope);
+  }
+
+  async scanPage<T = unknown>(
+    scope: string,
+    afterKey: string,
+    limit: number,
+  ): Promise<StateKVScanPage<T>> {
+    await this.ensureReady();
+    const take = Math.max(1, Math.floor(limit));
+    const baseScope = baseGraphScope(scope);
+    const session = this.session();
+    try {
+      let query: string;
+      let params: Record<string, unknown>;
+      if (baseScope === KV.graphNodes) {
+        query = `match (n:AgentMemoryGraphNode) where n.id > $after return n.id as key, n.value as value order by n.id limit $take`;
+        params = { after: afterKey, take: take + 1 };
+      } else if (baseScope === KV.graphEdges) {
+        query = `match ()-[r:AGENTMEMORY_GRAPH_EDGE]->() where r.id > $after return r.id as key, r.value as value order by r.id limit $take`;
+        params = { after: afterKey, take: take + 1 };
+      } else if (baseScope === LEGACY_KV_GRAPH_OBSERVATION_INDEX) {
+        query = `match (n:AgentMemoryGraphKV {scope: $scope}) where n.key > $after return n.key as key, n.nodeIds as nodeIds, n.value as value order by n.key limit $take`;
+        params = { scope, after: afterKey, take: take + 1 };
+      } else {
+        query = `match (n:AgentMemoryGraphKV {scope: $scope}) where n.key > $after return n.key as key, n.value as value order by n.key limit $take`;
+        params = { scope, after: afterKey, take: take + 1 };
+      }
+      const res = await session.run(query, params);
+      const rows = res.records.slice(0, take).map((record: Neo4jRecordLike) => {
+        const value = baseScope === LEGACY_KV_GRAPH_OBSERVATION_INDEX
+          ? (parseStringList(record.get("nodeIds")) ?? parseValue<T>(record.get("value")))
+          : parseValue<T>(record.get("value"));
+        return { key: String(record.get("key")), value: value as T };
+      });
+      const hasMore = res.records.length > take;
+      return {
+        entries: rows,
+        nextCursor: hasMore && rows.length ? rows[rows.length - 1]!.key : null,
+        hasMore,
+      };
+    } finally {
+      await session.close();
+    }
   }
 
   async listWithTimeout<T = unknown>(

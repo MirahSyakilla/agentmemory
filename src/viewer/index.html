@@ -304,7 +304,7 @@
     }
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 1px;
       background: var(--border-light);
       border: 1px solid var(--border-light);
@@ -329,6 +329,12 @@
       letter-spacing: -.04em;
       margin: 3px 0;
     }
+    .stat-card.cost-card .value {
+      font: 520 13px/1.5 var(--font-ui);
+      letter-spacing: 0;
+      margin: 7px 0;
+    }
+    .stat-card.cost-card .value span { color: var(--ink-muted); }
     .stat-card .sub { font-size: 12px; color: var(--ink-muted); line-height: 1.45; }
     .stats-health { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .stats-health .value { font-size: 21px; }
@@ -2289,7 +2295,8 @@
       graphEdge: { term: 'Edge', text: 'A relation between two entities, such as "uses", "fixes" or "depends on".' },
       circuitBreaker: { term: 'LLM circuit breaker', text: 'Protects against a failing LLM provider. Closed means calls go through normally. Open means too many recent failures, so calls are paused briefly. Half-open means it is testing whether the provider recovered.' },
       functionCalls: { term: 'Function calls', text: 'How many times agentmemory functions (observe, search, remember, summarize and so on) ran on this store. The totals survive restarts, so old failures stay in them; the recent column says whether a function is failing now.' },
-      contextSaved: { term: 'Context saved (estimate)', text: 'A rough estimate of prompt tokens saved by injecting a compact memory context instead of replaying every observation. It assumes about 80 tokens per observation and a 2,000 token budget per session.' },
+      contextSaved: { term: 'Context saved (estimate)', text: 'A rough estimate of prompt tokens saved by injecting a compact memory context instead of replaying every observation. It assumes about 80 tokens per observation and a 2,000 token budget per session, and is calculated over the 100 most recently loaded sessions only (not the whole corpus).' },
+      costSaved: { term: 'Cost saved (estimate)', text: 'Rough input-token cost saved by the compact memory context, using the estimated saved tokens above and current per-million input rates: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off-peak DeepSeek API). Excludes cached-input discounts and long-context surcharges.' },
       heap: { term: 'Heap', text: 'JavaScript memory the worker is using, compared with the limit it may grow to. Warnings only matter when the process is also large overall.' },
       rss: { term: 'RSS', text: 'Total memory the worker process holds from the operating system, including code and buffers.' },
       eventLoop: { term: 'Event loop delay', text: 'How far behind the worker is in handling work. Under 20 ms is healthy; a large value means it is busy or blocked.' },
@@ -2310,7 +2317,7 @@
 
     var state = {
       activeTab: 'dashboard',
-      dashboard: { loaded: false, setup: 0 },
+      dashboard: { loaded: false, setup: 0, range: 0, day: null },
       graph: { loaded: false, loading: false, dirty: false, nodeMap: {}, edgeMap: {}, degrees: {}, rev: 0, localDegree: null, localDegreeRev: -1, stats: null, hidden: {}, search: '', searchOpen: false, searchIndex: 0, selectedId: null, detail: null, queryError: null, disabledInfo: null, warning: '', truncated: false, totalNodes: 0, totalEdges: 0, requestSeq: 0, searchRequestSeq: 0, resetSeq: 0, generation: undefined, fetches: 0, patches: 0, lastPatchAt: 0, fresh: {}, simStale: false, showUnlinked: false, fileNames: null, fileNameRev: -1, rebuildResult: '' },
       memories: { search: '', typeFilter: '', projectFilter: '', agentFilter: '', selectedId: null, nextCursor: null, loadingMore: false, searchIds: null, searchMode: '', searching: false, query: null, facets: null, checked: {}, editing: null, saving: false, pendingId: null, fetches: {}, diffId: null, error: '' },
       sessions: { selectedId: null, autoSelected: false, closed: false, showEmpty: false, nextCursor: null, loadingMore: false, filters: { q: '', project: '', agent: '', status: '' }, query: null, facets: null, detail: null, pendingObs: null, notice: null, summarizing: '' },
@@ -3250,6 +3257,23 @@
       return { percent: full > 0 ? Math.round((saved / full) * 100) : 0, saved: saved };
     }
 
+    // Rough input-price estimates (USD per 1M input tokens) for cost saved.
+    var COST_SAVED_MODELS = [
+      { name: 'GPT 6.3 Astra', rate: 8 },
+      { name: 'Google 4 Carbon', rate: 4 },
+      { name: 'Claude Opus 5.6', rate: 4 },
+      { name: 'DeepSeek v4.1 Flash Latest', rate: 0.15 },
+    ];
+    function fmtMoney(n) {
+      if (!isFinite(n) || n <= 0) return '$0';
+      return '$' + (n < 0.01 ? n.toFixed(3) : n.toFixed(2));
+    }
+    function costSavedEstimate(savedTokens) {
+      return COST_SAVED_MODELS.map(function(m) {
+        return fmtMoney(savedTokens * m.rate / 1000000) + ' <span>' + esc(m.name) + '</span>';
+      }).join('<br>');
+    }
+
     var LAYER_STATE_BADGES = { off: 'badge-muted', waiting: 'badge-yellow', ready: 'badge-blue', ran: 'badge-green', error: 'badge-red' };
     var LAYER_STATE_LABELS = { off: 'off', waiting: 'waiting', ready: 'ready', ran: 'active', error: 'failed' };
 
@@ -3295,7 +3319,7 @@
 
     function statCard(o) {
       var attrs = o.tab ? ' data-action="goto-tab" data-tab="' + o.tab + '" role="link" tabindex="0"' : '';
-      return '<div class="stat-card"' + attrs + '>' +
+      return '<div class="stat-card' + (o.cls ? ' ' + o.cls : '') + '"' + attrs + '>' +
         '<div class="label">' + esc(o.label) + (o.help ? help(o.help) : '') + '</div>' +
         '<div class="value">' + o.value + '</div>' +
         '<div class="sub">' + (o.sub || '&nbsp;') + '</div>' +
@@ -3375,18 +3399,56 @@
 
     function activitySeries(memories, sessions, range, today) {
       var days = [], byDate = new Map(), projects = new Map();
-      var format = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-      for (var i = range - 1; i >= 0; i--) {
-        // Construct local calendar days rather than subtracting 24 hours across a clock change.
-        var date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
-        var day = { key: date.toDateString(), label: format.format(date), saves: 0, starts: 0 };
-        days.push(day);
-        byDate.set(day.key, day);
+      var dayFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+      var monthFmt = new Intl.DateTimeFormat('en-US', { month: 'short', year: '2-digit' });
+      var allTime = range === 0;
+      var bucketMode = 'day';
+      if (allTime) {
+        // "All Time" buckets by month (or year for spans over 4 years) so the
+        // chart stays readable across long histories.
+        var timestamps = [];
+        memories.forEach(function(m) { var t = m.updatedAt || m.createdAt; if (t) timestamps.push(t); });
+        sessions.forEach(function(s) { if (s.startedAt) timestamps.push(s.startedAt); });
+        var earliest = new Date(today.getTime());
+        timestamps.forEach(function(t) {
+          var d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? t + 'T00:00:00' : t);
+          if (!isNaN(d.getTime()) && d < earliest) earliest = d;
+        });
+        var months = (today.getFullYear() - earliest.getFullYear()) * 12 + (today.getMonth() - earliest.getMonth());
+        bucketMode = months > 48 ? 'year' : 'month';
+        var cursor = bucketMode === 'year'
+          ? new Date(earliest.getFullYear(), 0, 1)
+          : new Date(earliest.getFullYear(), earliest.getMonth(), 1);
+        var end = new Date(today.getFullYear(), today.getMonth(), 1);
+        while (cursor <= end) {
+          var bKey = bucketMode === 'year'
+            ? String(cursor.getFullYear())
+            : cursor.getFullYear() + '-' + String(cursor.getMonth() + 1).padStart(2, '0');
+          var bLabel = bucketMode === 'year' ? String(cursor.getFullYear()) : monthFmt.format(cursor);
+          var bucketDay = { key: bKey, label: bLabel, saves: 0, starts: 0 };
+          days.push(bucketDay);
+          byDate.set(bKey, bucketDay);
+          cursor = bucketMode === 'year'
+            ? new Date(cursor.getFullYear() + 1, 0, 1)
+            : new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+        }
+      } else {
+        for (var i = range - 1; i >= 0; i--) {
+          // Construct local calendar days rather than subtracting 24 hours across a clock change.
+          var date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+          var day = { key: date.toDateString(), label: dayFmt.format(date), saves: 0, starts: 0 };
+          days.push(day);
+          byDate.set(day.key, day);
+        }
       }
       function bucket(value) {
         if (!value || typeof value !== 'string') return;
         var date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00' : value);
-        return byDate.get(date.toDateString());
+        if (isNaN(date.getTime())) return;
+        var key = bucketMode === 'day' ? date.toDateString()
+          : bucketMode === 'year' ? String(date.getFullYear())
+          : date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
+        return byDate.get(key);
       }
       var saves = 0, starts = 0;
       memories.forEach(function(m) {
@@ -3449,7 +3511,8 @@
 
     function overviewActivity(memories, sessions) {
       var dash = state.dashboard;
-      var range = dash.range;
+      var range = dash.range === undefined ? 0 : dash.range;
+      dash.range = range;
       var series = dash.series = activitySeries(memories, sessions, range, new Date());
       var loadError = state.memories.loadError || state.sessions.loadError;
       var loaded = store.loaded.memory && store.loaded.session;
@@ -3457,8 +3520,8 @@
       if (state.memories.nextCursor || state.sessions.nextCursor) scope += ' Partial history.';
       var html = '<div class="activity-pair"><section class="card activity-chart"><div class="activity-header"><h3 class="card-title">Memory activity</h3>' +
         '<div class="view-switch" role="group" aria-label="Activity and project date range">' +
-        [7, 30].map(function(n) {
-          return '<button type="button" id="activity-range-' + n + '" data-action="activity-range" data-days="' + n + '" aria-label="Last ' + n + ' days" aria-pressed="' + (range === n) + '">' + n + 'D</button>';
+        [{ n: 0, label: 'All Time', aria: 'All time' }, { n: 7, label: '7D', aria: 'Last 7 days' }, { n: 30, label: '30D', aria: 'Last 30 days' }].map(function(o) {
+          return '<button type="button" id="activity-range-' + o.n + '" data-action="activity-range" data-days="' + o.n + '" aria-label="' + o.aria + '" aria-pressed="' + (range === o.n) + '">' + o.label + '</button>';
         }).join('') + '</div></div>';
       if (loadError) html += '<p class="activity-empty">Could not load activity. <button class="btn" data-action="activity-retry">Retry</button></p>';
       else if (!loaded) html += skeleton(4);
@@ -3468,7 +3531,7 @@
         html += activityChart(series);
         html += '<p class="activity-scope">' + scope + '</p>';
       }
-      html += '</section><section class="card project-chart"><h3 class="card-title">Top projects</h3><p class="activity-scope">Memory saves in the last ' + range + ' days</p>';
+      html += '</section><section class="card project-chart"><h3 class="card-title">Top projects</h3><p class="activity-scope">' + (range === 0 ? 'Memory saves across all loaded time' : 'Memory saves in the last ' + range + ' days') + '</p>';
       if (loadError) html += '<p class="activity-empty">Project counts are unavailable.</p>';
       else if (!loaded) html += skeleton(4);
       else if (!series.projects.length) html += '<p class="activity-empty">No memories saved in the loaded records for these dates.</p>';
@@ -3493,7 +3556,7 @@
     }
 
     function bindActivityChart(focus) {
-      if (focus && !focus.isConnected && /^activity-(days|range-7|range-30)$/.test(focus.id)) {
+      if (focus && !focus.isConnected && /^activity-(days|range-0|range-7|range-30)$/.test(focus.id)) {
         var replacement = document.getElementById(focus.id);
         if (replacement) replacement.focus({ preventScroll: true });
       }
@@ -3555,6 +3618,7 @@
       var tokenBudget = parseInt(new URLSearchParams(window.location.search).get('tokenBudget') || '2000', 10) || 2000;
       var est = estimateTokenSavings(sessions, tokenBudget);
       html += statCard({ label: 'Context saved', help: 'contextSaved', tab: 'sessions', value: est.percent + '%', sub: '~' + fmtNum(est.saved) + ' tokens (estimate)' });
+      html += statCard({ label: 'Cost saved', help: 'costSaved', cls: 'cost-card', value: costSavedEstimate(est.saved), sub: 'rough input-token estimate' });
       html += '</div>';
 
       var memories = latestMemories();
