@@ -10,6 +10,14 @@ import type {
   ClaudeBridgeConfig,
   TeamConfig,
 } from "./types.js";
+import type { PostgresConfig } from "./state/postgres-kv.js";
+import type { Neo4jConfig } from "./state/neo4j-graph-kv.js";
+import type { TantivyConfig } from "./state/tantivy-search-index.js";
+import type { QdrantVectorStoreOptions } from "./state/qdrant-vector-store.js";
+
+function expandHomePath(p: string): string {
+  return p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
+}
 
 // Import-side ceiling for observations in a single session (enforced by mem::import).
 // This is independent of MAX_OBS_PER_SESSION, which controls runtime writes.
@@ -844,4 +852,95 @@ export function loadFallbackConfig(): FallbackConfig {
       return true;
     });
   return { providers };
+}
+
+// --- Optional external backend adapters (opt-in; default remains file state) ---
+
+export type ExternalBackendKind = "postgres" | "neo4j" | "tantivy" | "qdrant" | "filesystem";
+
+function getBackendOverride(key: string): ExternalBackendKind | null {
+  const raw = getEnvVar(key)?.trim().toLowerCase();
+  if (raw === "postgres" || raw === "neo4j" || raw === "tantivy" || raw === "qdrant" || raw === "filesystem") {
+    return raw;
+  }
+  return null;
+}
+
+export function getMetadataBackend(): ExternalBackendKind | null {
+  return getBackendOverride("AGENTMEMORY_METADATA_BACKEND");
+}
+
+export function getGraphBackend(): ExternalBackendKind | null {
+  return getBackendOverride("AGENTMEMORY_GRAPH_BACKEND");
+}
+
+export function getLexicalBackend(): ExternalBackendKind | null {
+  return getBackendOverride("AGENTMEMORY_LEXICAL_BACKEND");
+}
+
+export function getVectorBackend(): ExternalBackendKind | null {
+  return getBackendOverride("AGENTMEMORY_VECTOR_BACKEND");
+}
+
+export function getBlobBackend(): ExternalBackendKind | null {
+  return getBackendOverride("AGENTMEMORY_BLOB_BACKEND");
+}
+
+export function loadPostgresConfig(): PostgresConfig {
+  const env = getMergedEnv();
+  const connectionString = env["AGENTMEMORY_PG_URL"] || env["DATABASE_URL"] || undefined;
+  const sslRaw = env["AGENTMEMORY_PG_SSL"]?.trim().toLowerCase();
+  return {
+    ...(connectionString ? { connectionString } : {}),
+    ...(connectionString
+      ? {}
+      : {
+          host: env["AGENTMEMORY_PG_HOST"] || "127.0.0.1",
+          port: safeParseInt(env["AGENTMEMORY_PG_PORT"], 5432),
+          database: env["AGENTMEMORY_PG_DATABASE"] || "agentmemory",
+          user: env["AGENTMEMORY_PG_USER"] || "agentmemory",
+          password: env["AGENTMEMORY_PG_PASSWORD"] || "agentmemory",
+        }),
+    ssl: sslRaw === "true" || sslRaw === "1",
+  };
+}
+
+export function loadNeo4jConfig(): Neo4jConfig {
+  const env = getMergedEnv();
+  return {
+    url: env["AGENTMEMORY_NEO4J_URL"] || "neo4j://127.0.0.1:7687",
+    user: env["AGENTMEMORY_NEO4J_USER"] || env["NEO4J_USERNAME"] || "neo4j",
+    password: env["AGENTMEMORY_NEO4J_PASSWORD"] || env["NEO4J_PASSWORD"] || "agentmemory",
+    database: env["AGENTMEMORY_NEO4J_DATABASE"] || env["NEO4J_DATABASE"],
+  };
+}
+
+export function loadQdrantVectorConfig(): QdrantVectorStoreOptions {
+  const env = getMergedEnv();
+  const apiKey = env["AGENTMEMORY_QDRANT_API_KEY"]?.trim();
+  return {
+    url: env["AGENTMEMORY_QDRANT_URL"] || "http://127.0.0.1:6333",
+    collection: env["AGENTMEMORY_QDRANT_COLLECTION"] || "agentmemory_vectors",
+    dimensions: safeParseInt(env["AGENTMEMORY_QDRANT_DIMENSIONS"], 3072),
+    ...(apiKey ? { apiKey } : {}),
+  };
+}
+
+export function loadTantivyConfig(): TantivyConfig {
+  const env = getMergedEnv();
+  const heapSizeMb = safeParseInt(env["AGENTMEMORY_TANTIVY_HEAP_MB"], 64);
+  const numThreads = Math.max(0, safeParseInt(env["AGENTMEMORY_TANTIVY_THREADS"], 0));
+  const effectiveThreads = numThreads > 0 ? numThreads : 1;
+  return {
+    path: expandHomePath(env["AGENTMEMORY_TANTIVY_PATH"] || join(DATA_DIR, "tantivy")),
+    heapSizeBytes: Math.max(15_000_000 * effectiveThreads, heapSizeMb * 1024 * 1024),
+    numThreads,
+  };
+}
+
+export function loadBlobStoreConfig(): { rootDir: string } {
+  const env = getMergedEnv();
+  return {
+    rootDir: expandHomePath(env["AGENTMEMORY_BLOB_ROOT"] || join(DATA_DIR, "blobs")),
+  };
 }

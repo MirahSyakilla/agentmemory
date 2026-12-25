@@ -328,6 +328,12 @@ export class PostgresKVBackend implements StateKVBackend {
     };
   }
 
+  async listGroups(): Promise<string[]> {
+    await this.ensureReady();
+    const res = await this.pool.query(`select distinct scope from agentmemory_kv`);
+    return res.rows.map((row: { scope: unknown }) => String(row.scope));
+  }
+
   async close(): Promise<void> {
     await this.pool.end();
   }

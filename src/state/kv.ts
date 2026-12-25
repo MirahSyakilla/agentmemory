@@ -11,6 +11,8 @@ export type StateBackend = 'file' | 'redis'
 
 export interface StateKVOptions {
   backend?: StateBackend
+  /** Optional external KV backends (Postgres/Neo4j); takes precedence over sdk state::* RPCs. */
+  externalBackends?: import('./backend-kv.js').StateKVBackend[]
 }
 
 type UpdateOp = { type: string; path: string; value?: unknown }
@@ -169,11 +171,18 @@ export class StateKV {
     this.memoryVersion++
   }
 
+  private readonly externalBackends: import('./backend-kv.js').StateKVBackend[]
+
   constructor(
     private sdk: IIIClient,
     options: StateKVOptions = {},
   ) {
     this.backend = options.backend ?? 'file'
+    this.externalBackends = options.externalBackends ?? []
+  }
+
+  private externalBackend(scope: string): import('./backend-kv.js').StateKVBackend | undefined {
+    return this.externalBackends.find((b) => b.handles(scope))
   }
 
   async get<T = unknown>(scope: string, key: string): Promise<T | null> {
@@ -184,7 +193,10 @@ export class StateKV {
 
   private rawGet<T>(scope: string, key: string): Promise<T | null> {
     const edit = scope === KV.slots || scope === KV.globalSlots ? this.pendingSlots.get(key) : undefined
-    const read = this.sdk.trigger<{ scope: string; key: string }, T | null>({
+    const external = this.externalBackend(scope)
+    const read: Promise<T | null> = external
+      ? external.get<T>(scope, key)
+      : this.sdk.trigger<{ scope: string; key: string }, T | null>({
       function_id: 'state::get',
       payload: { scope, key },
     })
@@ -243,17 +255,22 @@ export class StateKV {
   }
 
   async set<T = unknown>(scope: string, key: string, value: T): Promise<T> {
-    return this.mutate(scope, key, (resolvedScope) =>
-      this.sdk.trigger<{ scope: string; key: string; value: T }, T>({
+    return this.mutate(scope, key, (resolvedScope) => {
+      const external = this.externalBackend(resolvedScope)
+      if (external) return external.set<T>(resolvedScope, key, value)
+      return this.sdk.trigger<{ scope: string; key: string; value: T }, T>({
         function_id: 'state::set',
         payload: { scope: resolvedScope, key, value },
-      }),
-      { value },
+      })
+    },
+    { value },
     )
   }
 
   async update<T = unknown>(scope: string, key: string, ops: UpdateOp[]): Promise<T> {
     return this.mutate(scope, key, async (resolvedScope) => {
+      const external = this.externalBackend(resolvedScope)
+      if (external) return external.update<T>(resolvedScope, key, ops)
       if (this.backend === 'redis' && canApplyLocally(ops)) {
         const oldValue = await this.sdk.trigger<{ scope: string; key: string }, unknown>({
           function_id: 'state::get', payload: { scope: resolvedScope, key },
@@ -272,6 +289,8 @@ export class StateKV {
 
   async delete(scope: string, key: string): Promise<void> {
     await this.mutate(scope, key, async (resolvedScope) => {
+      const external = this.externalBackend(resolvedScope)
+      if (external) return external.delete(resolvedScope, key)
       await this.sdk.trigger<{ scope: string; key: string }, void>({
         function_id: 'state::delete',
         payload: { scope: resolvedScope, key },
@@ -283,7 +302,10 @@ export class StateKV {
     scope = await resolveGraphScope(this, scope)
     await ensureGraphConsistency(this, scope)
     const pending = this.pendingSlotReads(scope)
-    const values = await this.sdk.trigger<{ scope: string }, T[]>({
+    const external = this.externalBackend(scope)
+    const values: T[] = external
+      ? await external.list<T>(scope)
+      : await this.sdk.trigger<{ scope: string }, T[]>({
       function_id: 'state::list',
       payload: { scope },
     })
@@ -311,13 +333,27 @@ export class StateKV {
 
   private async rawListKeys(scope: string): Promise<string[]> {
     const pending = this.pendingSlotReads(scope)
-    const result = await this.sdk.trigger<{ scope: string }, unknown>({
-      function_id: 'state::list_keys',
-      payload: { scope },
-    })
-    const keys = Array.isArray(result) ? result : (result as { keys?: unknown })?.keys
-    if (!Array.isArray(keys) || !keys.every(key => typeof key === 'string')) {
-      throw new Error('state::list_keys returned an unexpected shape')
+    const external = this.externalBackend(scope)
+    let keys: string[]
+    if (external?.scanPage) {
+      keys = []
+      let afterKey = ''
+      for (;;) {
+        const page = await external.scanPage(scope, afterKey, 1000)
+        for (const entry of page.entries) keys.push(entry.key)
+        if (!page.hasMore || !page.nextCursor || page.entries.length === 0) break
+        afterKey = page.nextCursor
+      }
+    } else {
+      const result = await this.sdk.trigger<{ scope: string }, unknown>({
+        function_id: 'state::list_keys',
+        payload: { scope },
+      })
+      const listed = Array.isArray(result) ? result : (result as { keys?: unknown })?.keys
+      if (!Array.isArray(listed) || !listed.every(key => typeof key === 'string')) {
+        throw new Error('state::list_keys returned an unexpected shape')
+      }
+      keys = listed
     }
     // A key listing proves a deletion. Writes need the actual value from rawGet.
     if (pending?.length) {
@@ -409,6 +445,11 @@ export class StateKV {
   }
 
   async listGroups(): Promise<string[]> {
+    const externalGroups = await Promise.all(
+      this.externalBackends.map((b) => b.listGroups?.()),
+    )
+    const found = externalGroups.find((g): g is string[] => Array.isArray(g))
+    if (found) return found
     const result = await this.sdk.trigger<Record<string, never>, { groups?: unknown } | null>({
       function_id: 'state::list_groups',
       payload: {},

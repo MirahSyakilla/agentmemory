@@ -3,11 +3,14 @@ import { createHash } from "node:crypto";
 import {
   Document,
   Index,
-  Occur,
   Query,
   SchemaBuilder,
   type SearchHit,
 } from "@oxdev03/node-tantivy-binding";
+
+// Runtime numeric values of the binding's ambient `const enum Occur`
+// (isolatedModules forbids importing ambient const enum members).
+const Occur = { Must: 0, Should: 1, MustNot: 2 } as const;
 import type { CompressedObservation } from "../types.js";
 import { SearchIndex } from "./search-index.js";
 import {
@@ -181,7 +184,7 @@ export class TantivySearchIndex extends SearchIndex {
       "files",
       "body",
     ]);
-    const clauses: Array<{ occur: Occur; query: Query }> = [
+    const clauses: Array<{ occur: number; query: Query }> = [
       { occur: Occur.Must, query: parsed },
     ];
     if (scope?.project) {

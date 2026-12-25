@@ -657,7 +657,7 @@ describe("status wiring", () => {
 
   it("reports the active state backend from config, not a hardcoded value", () => {
     expect(api).toMatch(/stateBackend: kv.backend === "redis" \? "redis" : "file"/);
-    expect(index).toMatch(/new StateKV\(sdk, \{ backend: stateBackend \}\)/);
+    expect(index).toMatch(/new StateKV\(sdk, \{ backend: stateBackend(?:, externalBackends)? \}\)/);
   });
 
   it("the viewer has a Health tab that reads the status report", () => {

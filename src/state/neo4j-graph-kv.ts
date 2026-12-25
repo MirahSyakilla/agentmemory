@@ -101,7 +101,7 @@ export class Neo4jGraphKVBackend implements StateKVBackend {
     const auth =
       config.user && config.password
         ? neo4j.auth.basic(config.user, config.password)
-        : neo4j.auth.none();
+        : ({ scheme: "none" } as ReturnType<typeof neo4j.auth.basic>);
     this.driver = neo4j.driver(config.url, auth);
   }
 

@@ -10,6 +10,8 @@ import type {
 } from "../types.js";
 import { memoryToObservation } from "./memory-utils.js";
 import type { StateKV } from "./kv.js";
+import type { LexicalStore } from "./lexical-store.js";
+import type { VectorStore } from "./vector-store.js";
 import { KV } from "./schema.js";
 import {
   GraphRetrieval,
@@ -56,6 +58,8 @@ export class HybridSearch {
     private vectorWeight = 0.6,
     private graphWeight = 0.3,
     private rerankEnabled = process.env.RERANK_ENABLED === "true",
+    private lexicalStore: LexicalStore | null = null,
+    private vectorStore: VectorStore | null = null,
   ) {
     this.graphRetrieval = new GraphRetrieval(kv, (id) => this.bm25.layerOf(id), (id) => this.bm25.sessionOf(id));
   }
@@ -119,13 +123,17 @@ export class HybridSearch {
     const retrievalLimit = this.rerankEnabled ? Math.max(limit, 20) : limit;
     const poolLimit = Math.max(retrievalLimit * 2, MIN_FUSION_POOL);
     if (request?.literalFallback === "bm25") {
-      const hits = this.bm25.searchLiteralFallback(query, limit, targetLayer, request.accepts);
+      const hits = this.lexicalStore
+        ? await this.lexicalStore.search(query, limit)
+        : this.bm25.searchLiteralFallback(query, limit, targetLayer, request.accepts);
       request.candidateCount = hits.length;
       return this.enrichResults(hits.map(({ obsId, sessionId, score }) => ({
         obsId, sessionId, bm25Score: score, vectorScore: 0, graphScore: 0, combinedScore: score,
       })), limit);
     }
-    const bm25Results = request?.literalFallback
+    const bm25Results = this.lexicalStore
+      ? await this.lexicalStore.search(query, poolLimit)
+      : request?.literalFallback
       ? this.bm25.searchLiteralFallback(query, poolLimit, targetLayer, request.accepts)
       : this.bm25.search(query, poolLimit, targetLayer, request?.accepts);
 
@@ -136,7 +144,21 @@ export class HybridSearch {
     }> = [];
     let queryEmbedding: Float32Array | null = null;
 
-    if (this.vector && this.embeddingProvider && this.vector.size > 0) {
+    if (this.vectorStore && this.embeddingProvider && this.vectorStore.size > 0) {
+      try {
+        if (request) {
+          if (!request.embedding || request.embedding.query !== query) {
+            request.embedding = { query, value: this.embeddingProvider.embed(query) };
+          }
+          queryEmbedding = await request.embedding.value;
+        } else {
+          queryEmbedding = await this.embeddingProvider.embed(query);
+        }
+        vectorResults = await this.vectorStore.search(queryEmbedding, poolLimit);
+      } catch {
+        // fall through to BM25-only
+      }
+    } else if (this.vector && this.embeddingProvider && this.vector.size > 0) {
       try {
         if (request) {
           if (!request.embedding || request.embedding.query !== query) {

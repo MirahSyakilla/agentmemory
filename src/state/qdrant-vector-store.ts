@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SearchScope, VectorSearchHit, VectorStore } from "./vector-store.js";
 
-interface QdrantVectorStoreOptions {
+export interface QdrantVectorStoreOptions {
   url: string;
   collection: string;
   dimensions: number;

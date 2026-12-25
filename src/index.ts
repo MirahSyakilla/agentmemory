@@ -25,7 +25,25 @@ import {
   getSessionSweepStaleHours,
   getFinalizeIdleMs,
   getAutoForgetIntervalMs,
+  getMetadataBackend,
+  getGraphBackend,
+  getLexicalBackend,
+  getVectorBackend,
+  getBlobBackend,
+  loadPostgresConfig,
+  loadNeo4jConfig,
+  loadTantivyConfig,
+  loadQdrantVectorConfig,
+  loadBlobStoreConfig,
 } from "./config.js";
+import { PostgresKVBackend } from "./state/postgres-kv.js";
+import { Neo4jGraphKVBackend } from "./state/neo4j-graph-kv.js";
+import { TantivySearchIndex } from "./state/tantivy-search-index.js";
+import { QdrantVectorStore } from "./state/qdrant-vector-store.js";
+import { ensureBlobStoreReady } from "./backends/runtime.js";
+import type { StateKVBackend } from "./state/backend-kv.js";
+import type { LexicalStore } from "./state/lexical-store.js";
+import type { VectorStore } from "./state/vector-store.js";
 import {
   createProvider,
   createFallbackProvider,
@@ -64,6 +82,9 @@ import {
   setEmbeddingProvider,
   setIndexPersistence,
   setHybridRanker,
+  setLexicalStore,
+  getLexicalStore,
+  setVectorStore,
   setPendingVectorBackfillCount,
   setVectorBackfillState,
   vectorBacklogPauseReason,
@@ -277,7 +298,30 @@ async function main() {
   try {
     stateBackend = getStateBackend();
   } catch {}
-  const kv = new StateKV(sdk, { backend: stateBackend });
+
+  const externalBackends: StateKVBackend[] = [];
+  const shutdownExternals: Array<{ close: () => Promise<void> }> = [];
+  if (getMetadataBackend() === "postgres") {
+    const pg = new PostgresKVBackend(loadPostgresConfig());
+    await pg.ensureReady();
+    await pg.compactGraphSnapshot();
+    externalBackends.push(pg);
+    shutdownExternals.push(pg);
+    bootLog("Postgres metadata: ready");
+  }
+  if (getGraphBackend() === "neo4j") {
+    const neo4j = new Neo4jGraphKVBackend(loadNeo4jConfig());
+    await neo4j.ensureReady();
+    externalBackends.push(neo4j);
+    shutdownExternals.push(neo4j);
+    bootLog("Neo4j graph: ready");
+  }
+  if (getBlobBackend() === "filesystem") {
+    const blobStatus = ensureBlobStoreReady(loadBlobStoreConfig());
+    bootLog(`Blob store: ${blobStatus.details}`);
+  }
+
+  const kv = new StateKV(sdk, { backend: stateBackend, externalBackends });
   const stateReadiness = await waitForStateReady(sdk, {
     onWaiting: (error) =>
       bootWarn(`Waiting for the state worker to register state::get and state::list (${error})`),
@@ -296,6 +340,28 @@ async function main() {
 
   setVectorIndex(vectorIndex);
   setEmbeddingProvider(embeddingProvider);
+
+  let lexicalStore: LexicalStore | null = null;
+  if (getLexicalBackend() === "tantivy") {
+    const tantivyConfig = loadTantivyConfig();
+    const tantivy = new TantivySearchIndex(tantivyConfig);
+    setLexicalStore(tantivy);
+    lexicalStore = tantivy;
+    shutdownExternals.push({ close: async () => tantivy.close() });
+    bootLog(`Tantivy lexical: ${tantivyConfig.path} (${tantivy.size} durable entries hydrated)`);
+  }
+  let vectorStore: VectorStore | null = null;
+  if (embeddingProvider && getVectorBackend() === "qdrant") {
+    const qdrantConfig = loadQdrantVectorConfig();
+    const qdrant = new QdrantVectorStore({
+      ...qdrantConfig,
+      dimensions: embeddingProvider.dimensions,
+    });
+    await qdrant.ensureReady();
+    setVectorStore(qdrant);
+    vectorStore = qdrant;
+    bootLog(`Qdrant: ${qdrantConfig.url} collection=${qdrantConfig.collection}`);
+  }
 
   const meterAccessor = hasGetMeter(sdk)
     ? (sdk.getMeter.bind(sdk) as (name: string) => unknown)
@@ -478,6 +544,9 @@ async function main() {
     embeddingConfig.bm25Weight,
     embeddingConfig.vectorWeight,
     graphWeight,
+    process.env.RERANK_ENABLED === "true",
+    lexicalStore,
+    vectorStore,
   );
 
   const hybridRanker = (query: string, limit: number, targetLayer?: SearchLayer, authorizeGraph?: Parameters<HybridSearch["search"]>[3], request?: Parameters<HybridSearch["search"]>[4]) =>
@@ -588,7 +657,9 @@ async function main() {
   const auditMigration = startAuditMigration(kv).catch(() => {});
 
   const keywordStart = Date.now();
-  try {
+  if (getLexicalStore()) {
+    bootLog(`External lexical index active (${getLexicalStore()?.backend}); skipping in-memory BM25 rebuild.`);
+  } else try {
     let keyword = await rebuildKeywordIndex(kv, vectorBackfillSince);
     let supersededReleaseFailed = false;
     if (typeof vectorBackfillSince === "string" && !indexPersistence.isRecoveryPaused() && keyword.historicalVectorGaps > 0) {
@@ -884,6 +955,11 @@ async function main() {
     await settleWithin(sdk.shutdown(), SHUTDOWN_FLUSH_TIMEOUT_MS).catch((err) => {
       console.warn(`[agentmemory] SDK shutdown failed:`, err);
     });
+    for (const backend of shutdownExternals) {
+      await settleWithin(backend.close(), SHUTDOWN_FLUSH_TIMEOUT_MS).catch((err) => {
+        console.warn(`[agentmemory] External backend shutdown failed:`, err);
+      });
+    }
     clearWorkerPidfile();
     process.exit(await runStartupCleanup(0).catch(() => 1));
   };

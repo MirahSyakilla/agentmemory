@@ -178,6 +178,7 @@ export interface StateKVBackend {
   aggregateJson?(
     request: StateKVJsonAggregateRequest,
   ): Promise<StateKVJsonAggregateResult>;
+  listGroups?(): Promise<string[]>;
 }
 
 export function applyJsonUpdate<T>(

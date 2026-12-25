@@ -1,4 +1,6 @@
 import type { IIIClient } from 'iii-sdk'
+import type { LexicalStore } from '../state/lexical-store.js'
+import type { VectorStore } from '../state/vector-store.js'
 import type { GraphObservationAuthorization } from "./graph-retrieval.js";
 import type { HybridSearchRequest } from "../state/hybrid-search.js";
 import type { IndexPersistenceStatus } from "../state/index-persistence.js";
@@ -28,6 +30,20 @@ import {
 let index: SearchIndex | null = null
 let vectorIndex: VectorIndex | null = null
 let currentEmbeddingProvider: EmbeddingProvider | null = null
+let lexicalStore: LexicalStore | null = null
+let vectorStore: VectorStore | null = null
+
+export function setLexicalStore(store: LexicalStore | null): void {
+  lexicalStore = store
+}
+
+export function getLexicalStore(): LexicalStore | null {
+  return lexicalStore
+}
+
+export function setVectorStore(store: VectorStore | null): void {
+  vectorStore = store
+}
 
 // Hybrid ranking hook for mem::search. Wired by index.ts once the
 // hybrid searcher exists (it is constructed after this module's
@@ -176,6 +192,7 @@ export function vectorIndexRemove(id: string): void {
   getSearchIndex().invalidateRevision(id);
   if (!vectorIndex?.has(id)) indexPersistence?.removeWhileDisabled?.(id);
   vectorIndex?.remove(id);
+  if (vectorStore) void vectorStore.remove(id);
 }
 
 // Persistence sync hook. Without this, index removals only live in
@@ -327,7 +344,8 @@ export async function vectorIndexAddGuarded(
         return false
       }
     }
-    vi.add(id, sessionId, embedding)
+    if (vectorStore) await vectorStore.add(id, sessionId, embedding)
+    else vi.add(id, sessionId, embedding)
     scheduleIndexSave()
     return true
   } finally {
@@ -398,7 +416,8 @@ export async function vectorIndexAddBatchGuarded(
         continue
       }
       try {
-        vi.add(item.id, item.sessionId, embedding)
+        if (vectorStore) await vectorStore.add(item.id, item.sessionId, embedding)
+        else vi.add(item.id, item.sessionId, embedding)
         ok++
       } catch (err) {
         logger.warn("vector-index add batch: index write failed — skipping item", {
@@ -448,13 +467,16 @@ export async function indexRecords(
   let count = 0
   for (const memory of memories) {
     if (memory.isLatest === false || !memory.title || !memory.content) continue
-    idx.add(memoryToObservation(memory), "memory", memory.project)
+    const asObs = memoryToObservation(memory)
+    if (lexicalStore) await lexicalStore.add(asObs)
+    else idx.add(asObs, "memory", memory.project)
     if (vectorEnabled) revisions.set(memory, idx.watchRevision(memory.id))
     count++
   }
   for (const obs of observations) {
     if (!obs.title || !obs.narrative) continue
-    idx.add(obs)
+    if (lexicalStore) await lexicalStore.add(obs)
+    else idx.add(obs)
     if (vectorEnabled) revisions.set(obs, idx.watchRevision(obs.id))
     count++
   }
@@ -1106,7 +1128,7 @@ export function registerSearchFunction(sdk: IIIClient, kv: StateKV): void {
       }
       if (format === "evidence" && invalidEvidenceBudget(tokenBudget)) throw new Error(EVIDENCE_BUDGET_ERROR)
 
-      if (idx.size === 0) {
+      if (idx.size === 0 && !lexicalStore) {
         // Share one rebuild across concurrent cold-start queries so they
         // don't each walk the whole corpus and saturate the pool.
         if (!rebuildPromise) {
