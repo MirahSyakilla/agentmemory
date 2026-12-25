@@ -239,18 +239,19 @@ export class Neo4jGraphKVBackend implements StateKVBackend {
     try {
       let query: string;
       let params: Record<string, unknown>;
+      const cypherTake = neo4jLimit(take + 1);
       if (baseScope === KV.graphNodes) {
         query = `match (n:AgentMemoryGraphNode) where n.id > $after return n.id as key, n.value as value order by n.id limit $take`;
-        params = { after: afterKey, take: take + 1 };
+        params = { after: afterKey, take: cypherTake };
       } else if (baseScope === KV.graphEdges) {
         query = `match ()-[r:AGENTMEMORY_GRAPH_EDGE]->() where r.id > $after return r.id as key, r.value as value order by r.id limit $take`;
-        params = { after: afterKey, take: take + 1 };
+        params = { after: afterKey, take: cypherTake };
       } else if (baseScope === LEGACY_KV_GRAPH_OBSERVATION_INDEX) {
         query = `match (n:AgentMemoryGraphKV {scope: $scope}) where n.key > $after return n.key as key, n.nodeIds as nodeIds, n.value as value order by n.key limit $take`;
-        params = { scope, after: afterKey, take: take + 1 };
+        params = { scope, after: afterKey, take: cypherTake };
       } else {
         query = `match (n:AgentMemoryGraphKV {scope: $scope}) where n.key > $after return n.key as key, n.value as value order by n.key limit $take`;
-        params = { scope, after: afterKey, take: take + 1 };
+        params = { scope, after: afterKey, take: cypherTake };
       }
       const res = await session.run(query, params);
       const rows = res.records.slice(0, take).map((record: Neo4jRecordLike) => {
