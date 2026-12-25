@@ -60,7 +60,27 @@ export function pinGraphStateGeneration(kv: StateKV, id: string | null): StateKV
   return graphView(views.get(kv)?.target ?? kv, id);
 }
 
+// External backends add a network round trip per generation lookup. A short
+// TTL cache avoids repeating it on every record during bulk graph migration.
+// Upstream file state keeps its original uncached behavior.
+const generationCache = new WeakMap<StateKV, { value: string | null; at: number }>();
+
+export function invalidateGraphGenerationCache(kv: StateKV): void {
+  generationCache.delete(kv);
+}
+
 async function generation(kv: StateKV): Promise<string | null> {
+  if (kv.hasExternalBackends) {
+    const hit = generationCache.get(kv);
+    if (hit && Date.now() - hit.at < 5000) return hit.value;
+    const value = await readGeneration(kv);
+    generationCache.set(kv, { value, at: Date.now() });
+    return value;
+  }
+  return readGeneration(kv);
+}
+
+async function readGeneration(kv: StateKV): Promise<string | null> {
   const value = await kv.get<unknown>(CONTROL_SCOPE, CONTROL_KEY);
   if (value === null || value === undefined) return null;
   if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)) {

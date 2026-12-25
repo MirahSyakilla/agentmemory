@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { isKeyedLockHeld, withKeyedLock } from './keyed-mutex.js'
 import { KV } from './schema.js'
 import { decodeCursor, encodeCursor } from './list-query.js'
-import { resolveGraphScope, notifyGraphGenerationChange } from './graph-generation.js'
+import { resolveGraphScope, notifyGraphGenerationChange, invalidateGraphGenerationCache } from './graph-generation.js'
 import { ensureGraphConsistency, noteGraphSnapshotWrite } from './graph-consistency.js'
 import { withGraphIndexMutation, withGraphSnapshotIndexBarrier, withGraphSnapshotUnknownMutation } from './graph-retrieval-index.js'
 
@@ -181,6 +181,10 @@ export class StateKV {
     this.externalBackends = options.externalBackends ?? []
   }
 
+  get hasExternalBackends(): boolean {
+    return this.externalBackends.length > 0
+  }
+
   private externalBackend(scope: string): import('./backend-kv.js').StateKVBackend | undefined {
     return this.externalBackends.find((b) => b.handles(scope))
   }
@@ -250,6 +254,7 @@ export class StateKV {
         ? withGraphSnapshotIndexBarrier(this, scope, key, knownValue.value, orderedWrite)
         : withGraphSnapshotUnknownMutation(this, scope, key, orderedWrite),
     )
+    if (scope === KV.graphControl) invalidateGraphGenerationCache(this)
     await notifyGraphGenerationChange(this, scope, key)
     return result
   }
