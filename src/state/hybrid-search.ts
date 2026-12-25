@@ -199,7 +199,20 @@ export class HybridSearch {
 
     if ((this.vectorStore || this.vector) && this.embeddingProvider && (this.vectorStore?.size || this.vector?.size)) {
       try {
-        queryEmbedding = await this.getQueryEmbedding(query);
+        if (request) {
+          if (!request.embedding || request.embedding.query !== query) {
+            request.embedding = { query, value: this.getQueryEmbedding(query) };
+          }
+          const embedding = request.embedding;
+          try {
+            queryEmbedding = await embedding.value;
+          } catch (error) {
+            if (request.embedding === embedding) request.embedding = undefined;
+            throw error;
+          }
+        } else {
+          queryEmbedding = await this.getQueryEmbedding(query);
+        }
         if (this.vectorStore) {
           vectorResults = await this.vectorStore.search(queryEmbedding, poolLimit);
         } else if (this.vector) {
