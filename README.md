@@ -150,38 +150,38 @@ The Overview page shows five cards:
 | Context saved | Rough token savings estimate, see below |
 | Cost saved | Rough input token cost savings for four models, see below |
 
-### Why Context saved shows 99 percent
+### Why Context saved shows 100 percent
 
-The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store. The average tokens per observation is measured from a cached sample of 2,000 stored observation records (about 4 characters per token), instead of a fixed guess:
+The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store. Stored observations are compressed or synthetic, so their JSON size understates the raw prompts and tool outputs that had to be processed before summarization and compression. The endpoint samples 2,000 stored observations to report the stored size (~221 tokens each), then uses a conservative pre-compression token factor per observation (default 1500, adjustable with `AGENTMEMORY_RAW_TOKEN_ESTIMATE`):
 
 ```text
-tokensPerObservation = measured average from stored observation JSON
+tokensPerObservation = AGENTMEMORY_RAW_TOKEN_ESTIMATE (default 1500)
 full = sum(all sessions: observationCount * tokensPerObservation)
 injected = sum(all sessions: min(2000, observationCount * tokensPerObservation))
 saved = full - injected
 percent = saved / full
 ```
 
-With 903,923 observations across 1,715 sessions and a measured ~221 tokens per observation, that is about 199.8 million assumed replay tokens minus about 2.8 million injected context tokens, so roughly 197.0 million saved tokens, or 99 percent. It is a whole corpus planning estimate based on stored observations, not a measured single conversation saving or an actual API bill. The tooltip says the same.
+With 903,923 observations across 1,715 sessions, that is about 1.356 billion assumed pre-compression replay tokens minus about 3.35 million injected context tokens, so roughly 1.353 billion saved tokens, or 100 percent. It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
 ### Cost saved card
 
 The cell to the right of Context saved converts the same whole corpus saved tokens into input token cost (`model pricing*token per million`), using current per million input rates:
 
-| Model | Input rate per 1M | Whole corpus estimate at 197.0M saved tokens |
+| Model | Input rate per 1M | Whole corpus estimate at 1.353B saved tokens |
 | --- | ---: | ---: |
-| GPT 6.3 Astra | $8.00 | $1,576.02 |
-| Google 4 Carbon | $4.00 | $788.01 |
-| Claude Opus 5.6 | $4.00 | $788.01 |
-| DeepSeek v4.1 Flash Latest | $0.15 | $29.55 |
+| GPT 6.3 Astra | $8.00 | $10,820.25 |
+| Google 4 Carbon | $4.00 | $5,410.12 |
+| Claude Opus 5.6 | $4.00 | $5,410.12 |
+| DeepSeek v4.1 Flash Latest | $0.15 | $202.88 |
 
-This excludes cached input discounts and long context surcharges (Astra doubles input cost above 272k tokens). It scales linearly with the saved token estimate above.
+This excludes cached input discounts and long context surcharges (Astra doubles input cost above 272k tokens). It scales linearly with `AGENTMEMORY_RAW_TOKEN_ESTIMATE`.
 
 ### Memory activity
 
-The activity chart is a **multi line chart** (orange for Memories saved, cyan for Sessions started) and defaults to **All Time**. All Time groups by month, or by year if the loaded history spans more than four years, and falls back to daily points for short loaded histories. The `7D` and `30D` buttons still work for daily detail. Top projects follows the selected range.
+The activity chart is a **multi line chart** (orange for Memories saved, cyan for Sessions started) and defaults to **All Time**. It fetches `GET /agentmemory/activity-series?range=0|7|30`, which computes over **all sessions and all memories** on the server and zero fills every bucket. All Time spans the full corpus (11 monthly buckets from Feb 2026 to Dec 2026 here), while `7D` and `30D` always show exactly 7 or 30 daily points, including zero days. Top projects follows the selected range and also uses whole corpus counts.
 
-When external lexical or vector backends are active, the worker reports their real sizes in the Health page (20,000 Tantivy documents and 39,794 Qdrant vectors here) instead of 0, and disables the in memory vector checkpoint so no spurious recovery error appears.
+When external lexical or vector backends are active, the worker reports their real sizes in the Health page (20,000 Tantivy documents and 39,794 Qdrant vectors here) instead of 0, disables the in memory vector checkpoint so no spurious recovery error appears, and skips the unindexed observation scan against the empty in memory index. Viewer health staleness is 5 minutes and API calls time out after 25 seconds, so a busy host does not leave the header stuck on "health quiet" or "Connecting to agentmemory".
 
 ### Graph tab
 

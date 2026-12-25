@@ -92,19 +92,19 @@ This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j 
 
 These are different kinds of records. `Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. 1,581 long term memories distilled from 903,762 observations across 1,703 sessions is normal for this corpus, especially because consolidation only started producing rows after the LLM provider was enabled. There is no missing data just because the memory count is smaller than the observation count.
 
-**Context saved 99 percent (~197.0 million tokens)**
+**Context saved 100 percent (~1.353 billion tokens)**
 
-The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. It measures the average tokens per observation from a cached sample of 2,000 stored observation records (about 4 characters per token, around 221 tokens per observation here) and applies a 2,000 token injection budget per session, then reports `full - injected` as saved. It is a whole corpus planning estimate based on stored observations, not a measured single conversation saving or an actual API bill. The tooltip says the same.
+The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. Stored observations are compressed or synthetic, so the endpoint samples 2,000 stored observations to report the stored size (~221 tokens each), then uses a conservative pre-compression token factor (`AGENTMEMORY_RAW_TOKEN_ESTIMATE`, default 1500 tokens per observation) to account for the raw prompts and tool outputs processed before summarization and compression. With a 2,000 token injection budget per session it reports `full - injected` as saved. It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
 **Cost saved**
 
-The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). At 197.0 million saved tokens that is about $1,576.02, $788.01, $788.01 and $29.55. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
+The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). At 1.353 billion saved tokens that is about $10,820.25, $5,410.12, $5,410.12 and $202.88. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
 
 **Memory activity**
 
-A multi line chart (orange for Memories saved, cyan for Sessions started) that defaults to All Time, bucketed by month (or year for spans over four years, daily for short loaded histories). The 7D and 30D buttons show daily points for short windows. Activity is computed from the 100 loaded memories and 100 loaded sessions, so the subtitle says "Partial history" when more records exist on the server.
+A multi line chart (orange for Memories saved, cyan for Sessions started) that defaults to All Time. It fetches `GET /agentmemory/activity-series?range=0|7|30` computed over all sessions and all memories on the server, zero filling every bucket. All Time spans the whole corpus by month (or year for spans over four years, daily for short spans), and 7D or 30D always show exactly 7 or 30 daily points including zero days. Top projects uses the same whole corpus range.
 
-The Health page Search index card shows the real sizes of the external stores (Tantivy documents and Qdrant vectors) when they are active. Because Qdrant holds its own durable vectors, the in memory vector checkpoint is disabled on this fork, so a fresh boot does not show a "Persisted vector checkpoint is unavailable" error.
+The Health page Search index card shows the real sizes of the external stores (Tantivy documents and Qdrant vectors) when they are active. Because Qdrant holds its own durable vectors, the in memory vector checkpoint is disabled on this fork, so a fresh boot does not show a "Persisted vector checkpoint is unavailable" error, and the unindexed observation scan against the empty in memory index is skipped so no false "observations are not in the search index" warning appears. Viewer health staleness is 5 minutes and API calls time out after 25 seconds.
 
 ## Restarting the server side service
 
