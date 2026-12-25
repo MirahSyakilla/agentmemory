@@ -1703,7 +1703,9 @@ export function registerApiTriggers(
     let storedChars = 0;
     let count = 0;
     let measuredCount = 0;
-    for (let i = 0; i < sessions.length && count < 5000; i += step) {
+    // Walk newest sessions first so measured rawTokens from recent captures
+    // appear immediately, while still covering the whole history.
+    for (let i = sessions.length - 1; i >= 0 && count < 5000; i -= step) {
       const sid = sessions[i]?.id;
       if (!sid) continue;
       for await (const page of kv.iterate<CompressedObservation>(KV.observations(sid), { pageSize: 100 })) {
