@@ -304,7 +304,7 @@
     }
     .stats-grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 1px;
       background: var(--border-light);
       border: 1px solid var(--border-light);
@@ -335,6 +335,8 @@
       margin: 7px 0;
     }
     .stat-card.cost-card .value span { color: var(--ink-muted); }
+    .stats-grid.stats-overview { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    @media (max-width: 900px) { .stats-grid.stats-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .stat-card .sub { font-size: 12px; color: var(--ink-muted); line-height: 1.45; }
     .stats-health { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .stats-health .value { font-size: 21px; }
@@ -1833,6 +1835,11 @@
     .activity-day.current { background: color-mix(in srgb, var(--ink) 6%, transparent); border-radius: 4px 4px 0 0; }
     .activity-stack { width: 72%; max-width: 38px; display: flex; flex-direction: column; border-radius: 3px 3px 0 0; overflow: hidden; }
     .activity-day.current .activity-stack { outline: 1px solid var(--ink-secondary); outline-offset: 1px; }
+    .activity-lines { position: absolute; inset: 0 0 24px; width: 100%; height: 134px; pointer-events: none; overflow: visible; }
+    .activity-line-saves { fill: none; stroke: var(--accent-light); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+    .activity-line-starts { fill: none; stroke: var(--cyan); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+    .activity-dot-saves { fill: var(--accent-light); }
+    .activity-dot-starts { fill: var(--cyan); }
     .activity-labels { display: flex; justify-content: space-between; height: 24px; padding-top: 6px; font-size: 11px; color: var(--ink-muted); }
     #activity-readout { margin-top: 8px; color: var(--ink); font-size: 13px; font-weight: 550; }
     .activity-scope, .activity-empty { color: var(--ink-muted); font-size: 12px; line-height: 1.45; margin-top: 4px; }
@@ -2300,7 +2307,7 @@
       graphEdge: { term: 'Edge', text: 'A relation between two entities, such as "uses", "fixes" or "depends on".' },
       circuitBreaker: { term: 'LLM circuit breaker', text: 'Protects against a failing LLM provider. Closed means calls go through normally. Open means too many recent failures, so calls are paused briefly. Half-open means it is testing whether the provider recovered.' },
       functionCalls: { term: 'Function calls', text: 'How many times agentmemory functions (observe, search, remember, summarize and so on) ran on this store. The totals survive restarts, so old failures stay in them; the recent column says whether a function is failing now.' },
-      contextSaved: { term: 'Context saved (estimate)', text: 'A rough whole corpus estimate of prompt tokens saved by injecting a compact memory context instead of replaying every observation. It assumes about 80 tokens per observation and a 2,000 token injection budget per session, summed over all sessions and all observations in this store. It is an upper bound style planning number, not a measured single-conversation saving or an API bill.' },
+      contextSaved: { term: 'Context saved (estimate)', text: 'A rough whole corpus estimate of prompt tokens saved by injecting a compact memory context instead of replaying every observation. The average tokens per observation is measured from a sample of stored observation JSON (about 4 characters per token), with a 2,000 token injection budget per session, summed over all sessions and all observations in this store. It is a planning number based on stored observations, not a measured single-conversation saving or an API bill.' },
       costSaved: { term: 'Cost saved (estimate)', text: 'Rough input-token cost saved across the whole corpus by the compact memory context, using the estimated saved tokens above and current per-million input rates: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off-peak DeepSeek API). Excludes cached-input discounts and long-context surcharges.' },
       heap: { term: 'Heap', text: 'JavaScript memory the worker is using, compared with the limit it may grow to. Warnings only matter when the process is also large overall.' },
       rss: { term: 'RSS', text: 'Total memory the worker process holds from the operating system, including code and buffers.' },
@@ -3509,7 +3516,7 @@
 
     function activityChart(series) {
       var days = series.days;
-      var peak = Math.max.apply(null, days.map(function(day) { return day.saves + day.starts; }));
+      var peak = Math.max.apply(null, days.map(function(day) { return Math.max(day.saves, day.starts); }));
       if (!peak) return '<p class="activity-empty">No saves or session starts in the loaded records for these dates.</p>';
       var intervals = Math.min(3, peak);
       var step = Math.ceil(peak / intervals);
@@ -3520,18 +3527,24 @@
       for (var i = 0; i <= intervals; i++) {
         scale += '<span style="bottom:' + (100 * i / intervals) + '%">' + fmtNum(step * i) + '</span>';
       }
+      function xAt(i) { return (i + 0.5) * 1000 / days.length; }
+      function yAt(v) { return 126 - (v / limit) * 112; }
+      var savesPts = days.map(function(d, i) { return xAt(i) + ',' + yAt(d.saves); }).join(' ');
+      var startsPts = days.map(function(d, i) { return xAt(i) + ',' + yAt(d.starts); }).join(' ');
+      var dots = '<circle class="activity-dot-saves" cx="' + xAt(selected) + '" cy="' + yAt(days[selected].saves) + '" r="4"/>' +
+        '<circle class="activity-dot-starts" cx="' + xAt(selected) + '" cy="' + yAt(days[selected].starts) + '" r="4"/>';
       days.forEach(function(day, i) {
-        var sum = day.saves + day.starts;
-        columns += '<span class="activity-day' + (i === selected ? ' current' : '') + '">';
-        if (sum) columns += '<span class="activity-stack" style="height:' + (100 * sum / limit) + '%">' +
-          '<span class="activity-starts" style="flex:' + day.starts + '"></span><span class="activity-saves" style="flex:' + day.saves + '"></span></span>';
-        columns += '</span>';
+        columns += '<span class="activity-day' + (i === selected ? ' current' : '') + '"></span>';
       });
       var divisions = days.length === 7 ? 3 : 4;
       for (var j = 0; j <= divisions; j++) labels += '<span>' + days[Math.round(j * (days.length - 1) / divisions)].label + '</span>';
       var readout = activityReadout(days[selected]);
       return '<div class="activity-plot"><div class="activity-grid" aria-hidden="true">' + scale + '</div>' +
         '<div id="activity-days" role="slider" tabindex="0" aria-label="Daily memory saves and session starts" aria-valuemin="1" aria-valuemax="' + days.length + '" aria-valuenow="' + (selected + 1) + '" aria-valuetext="' + readout + '">' + columns + '</div>' +
+        '<svg class="activity-lines" viewBox="0 0 1000 134" preserveAspectRatio="none" aria-hidden="true">' +
+          '<polyline class="activity-line-saves" points="' + savesPts + '"/>' +
+          '<polyline class="activity-line-starts" points="' + startsPts + '"/>' + dots +
+        '</svg>' +
         '<div class="activity-labels" aria-hidden="true">' + labels + '</div></div><div id="activity-readout" aria-hidden="true">' + readout + '</div>';
     }
 
@@ -3651,15 +3664,15 @@
     function workspaceOverview(c, sessions) {
       var html = '';
       html += '<div class="section-head"><h2>Across all projects</h2><button class="btn btn-primary" data-action="create-memory">New memory</button></div>';
-      html += '<div class="stats-grid">';
+      html += '<div class="stats-grid stats-overview">';
       html += statCard({ label: 'Memories', help: 'memory', tab: 'memories', value: fmtNum(c.latestMemories), sub: fmtNum(c.memories) + ' incl. older versions' });
       html += statCard({ label: 'Observations', help: 'observation', tab: 'sessions', value: fmtNum(c.observations), sub: 'across ' + fmtNum(c.sessions) + ' sessions' });
       html += statCard({ label: 'Sessions', help: 'session', tab: 'sessions', value: fmtNum(c.sessions), sub: runningSessionsText() });
       var tokenBudget = queryParam('tokenBudget', 2000);
       ensureContextEstimate(tokenBudget);
       var est = state.contextEstimate && state.contextEstimate.tokenBudget === tokenBudget ? state.contextEstimate : null;
-      html += statCard({ label: 'Context saved', help: 'contextSaved', tab: 'sessions', value: est ? est.percent + '%' : '…', sub: est ? '~' + fmtNum(est.saved) + ' tokens (whole corpus)' : 'calculating whole corpus…' });
-      html += statCard({ label: 'Cost saved', help: 'costSaved', cls: 'cost-card', value: est ? costSavedEstimate(est.saved) : '…', sub: est ? 'input rate x saved tokens' : 'calculating whole corpus…' });
+      html += statCard({ label: 'Context saved', help: 'contextSaved', tab: 'sessions', value: est ? est.percent + '%' : '…', sub: est ? '~' + fmtNum(est.saved) + ' tokens<br>Total from all project*' : 'calculating whole corpus…' });
+      html += statCard({ label: 'Cost saved', help: 'costSaved', cls: 'cost-card', value: est ? costSavedEstimate(est.saved) : '…', sub: 'model pricing*token per million' });
       html += '</div>';
 
       var memories = latestMemories();

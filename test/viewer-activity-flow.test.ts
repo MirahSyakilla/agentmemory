@@ -153,7 +153,8 @@ describe("Overview activity", () => {
     expect(charts).toContain("/site/docs</span><strong>2</strong>");
     expect(charts).toContain("&lt;x title=&quot;bad&quot;&gt;");
     expect(charts).not.toContain("<x ");
-    expect(charts.match(/class="activity-stack"/g)).toHaveLength(1);
+    expect(charts.match(/class="activity-line-saves"/g)).toHaveLength(1);
+    expect(charts.match(/class="activity-line-starts"/g)).toHaveLength(1);
     expect(ui.overviewActivity([], [{ startedAt: createdAt }])).toContain("No memories saved");
     expect(ui.overviewActivity([], [])).not.toContain('role="slider"');
     store.loaded.session = false;

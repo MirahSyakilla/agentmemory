@@ -555,7 +555,7 @@ async function main() {
   setHybridRanker(hybridRanker);
   registerRecentSearchesSweepFunction(sdk, kv);
 
-  markKeywordRebuildPending();
+  if (!getLexicalStore()) markKeywordRebuildPending();
   registerApiTriggers(sdk, kv, secret, metricsStore, provider);
   registerEventTriggers(sdk, kv);
   registerViewerStreamTriggers(sdk, kv, { secret, metricsStore, provider });
@@ -566,14 +566,24 @@ async function main() {
   const healthMonitor = registerHealthMonitor(sdk, kv);
 
   let vectorsOff = false;
-  let indexPersistence = new IndexPersistence(kv, vectorIndex, { requireRecoveryPlan: true });
+  // External vector stores (Qdrant) keep their own durable vectors. Passing the
+  // empty in-memory VectorIndex to IndexPersistence would trigger a spurious
+  // "Persisted vector checkpoint is unavailable" health error on every boot.
+  const externalVectorStore = vectorStore !== null;
+  let indexPersistence = new IndexPersistence(
+    kv,
+    externalVectorStore ? null : vectorIndex,
+    { requireRecoveryPlan: true },
+  );
   setIndexPersistence(indexPersistence);
 
-  const loaded = await indexPersistence.load().catch((err) => {
+  const loaded = externalVectorStore ? null : await indexPersistence.load().catch((err) => {
     console.warn(`[agentmemory] Failed to load persisted vector index:`, err);
     return null;
   });
-  let vectorBackfillSince = await indexPersistence.prepareBackfill(loaded, isVectorBackfillAllEnabled());
+  let vectorBackfillSince = externalVectorStore
+    ? undefined
+    : await indexPersistence.prepareBackfill(loaded, isVectorBackfillAllEnabled());
   if (loaded?.vector && vectorIndex && loaded.vector.size > 0) {
     // Persisted vectors carry whatever dimension the provider had when
     // they were written. If the active provider declares a different

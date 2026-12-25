@@ -32,7 +32,9 @@ import {
   getVectorBackfillState,
   getVectorBackfillReason,
   getVectorsOffReason,
+  getLexicalStore,
   getSearchIndex,
+  getVectorStore,
   getVectorIndex,
   isBm25RebuildIncomplete,
   getKeywordRetryStatus,
@@ -497,8 +499,8 @@ export function createStatusReporter(sdk: IIIClient, kv: StateKV, deps: StatusRe
       embeddingHint: embeddingOptInHint(),
       flags: buildConfigFlags(),
       index: {
-        bm25Documents: idx.size,
-        vectorDocuments: getVectorIndex()?.size ?? null,
+        bm25Documents: getLexicalStore()?.size ?? idx.size,
+        vectorDocuments: getVectorStore()?.size ?? getVectorIndex()?.size ?? null,
         observationsIndexed,
         memoriesIndexed: documentKinds.memories,
         lessonsIndexed: documentKinds.lessons,
@@ -1678,16 +1680,40 @@ export function registerApiTriggers(
   });
 
   // Whole-corpus context and cost estimate for the Overview cards.
-  // Uses the same simple model as the viewer used to run on its 100 loaded
-  // sessions: 80 tokens per observation, capped at tokenBudget per session.
+  // The per-observation token size is measured from a cached sample of stored
+  // observation JSON (4 chars per token) instead of a fixed guess.
+  let tokenSampleCache: { at: number; tokensPerObservation: number; sampleSize: number } | null = null;
+  async function measureTokensPerObservation(sessions: Session[]): Promise<{ tokensPerObservation: number; sampleSize: number }> {
+    if (tokenSampleCache && Date.now() - tokenSampleCache.at < 10 * 60 * 1000) {
+      return { tokensPerObservation: tokenSampleCache.tokensPerObservation, sampleSize: tokenSampleCache.sampleSize };
+    }
+    const step = Math.max(1, Math.floor(sessions.length / 40));
+    let chars = 0;
+    let count = 0;
+    for (let i = 0; i < sessions.length && count < 2000; i += step) {
+      const sid = sessions[i]?.id;
+      if (!sid) continue;
+      for await (const page of kv.iterate<CompressedObservation>(KV.observations(sid), { pageSize: 50 })) {
+        for (const obs of page) {
+          chars += JSON.stringify(obs).length;
+          count++;
+          if (count >= 2000) break;
+        }
+        if (count >= 2000) break;
+      }
+    }
+    const tokensPerObservation = count > 0 ? Math.max(1, Math.round(chars / count / 4)) : 300;
+    tokenSampleCache = { at: Date.now(), tokensPerObservation, sampleSize: count };
+    return { tokensPerObservation, sampleSize: count };
+  }
   sdk.registerFunction("api::context-estimate",
     async (req: HttpRequest): Promise<Response> => {
       const authErr = checkAuth(req, secret);
       if (authErr) return authErr;
       const rawBudget = Number.parseInt(String(req.query_params?.["tokenBudget"] ?? "2000"), 10);
       const tokenBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? Math.min(rawBudget, 100000) : 2000;
-      const tokensPerObservation = 80;
       const sessions = await kv.list<Session>(KV.sessions);
+      const { tokensPerObservation, sampleSize } = await measureTokensPerObservation(sessions);
       let observations = 0;
       let full = 0;
       let injected = 0;
@@ -1705,6 +1731,7 @@ export function registerApiTriggers(
         body: {
           tokenBudget,
           tokensPerObservation,
+          sampleSize,
           observations,
           sessions: sessions.length,
           full,

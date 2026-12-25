@@ -23,7 +23,9 @@ import {
   getEmbeddingProvider,
   getIndexPersistenceStatus,
   getPendingVectorBackfillCount,
+  getLexicalStore,
   getSearchIndex,
+  getVectorStore,
   getVectorIndex,
 } from "../functions/search.js";
 import {
@@ -73,8 +75,8 @@ function eventId(prefix: string, key: string): string {
 
 function indexStats() {
   return {
-    bm25Documents: getSearchIndex().size,
-    vectorDocuments: getVectorIndex()?.size ?? 0,
+    bm25Documents: getLexicalStore()?.size ?? getSearchIndex().size,
+    vectorDocuments: getVectorStore()?.size ?? getVectorIndex()?.size ?? 0,
     pendingVectorBackfill: getPendingVectorBackfillCount(),
     persistence: getIndexPersistenceStatus(),
   };

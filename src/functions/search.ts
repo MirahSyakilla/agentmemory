@@ -50,6 +50,10 @@ export function setVectorStore(store: VectorStore | null): void {
   vectorStore = store
 }
 
+export function getVectorStore(): VectorStore | null {
+  return vectorStore
+}
+
 // Hybrid ranking hook for mem::search. Wired by index.ts once the
 // hybrid searcher exists (it is constructed after this module's
 // registration runs). The graph stream can retrieve evidence even when
