@@ -186,7 +186,8 @@ describe("Overview activity", () => {
     const refreshed = ui.overviewActivity(saves, [{ startedAt: new Date().toISOString() }]);
     expect(refreshed).toContain('aria-valuemax="7" aria-valuenow="4"');
     expect(refreshed).toContain("Sessions started <strong>1</strong>");
-    expect(apiGet).not.toHaveBeenCalled();
+    // Fork: whole-corpus activity series is fetched from the server.
+    expect(apiGet).toHaveBeenCalledWith("activity-series?range=7");
   });
 });
 

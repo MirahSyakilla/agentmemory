@@ -31,6 +31,10 @@
       "description": "Endpoints under /agentmemory/actions"
     },
     {
+      "name": "activity-series",
+      "description": "Endpoints under /agentmemory/activity-series"
+    },
+    {
       "name": "audit",
       "description": "Endpoints under /agentmemory/audit"
     },
@@ -744,6 +748,58 @@
           },
           "415": {
             "description": "Content-Type must be application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agentmemory/activity-series": {
+      "get": {
+        "operationId": "getActivitySeries",
+        "summary": "GET /agentmemory/activity-series",
+        "description": "GET /agentmemory/activity-series. Handled by the iii function `api::activity-series`. Requires the bearer secret.",
+        "tags": [
+          "activity-series"
+        ],
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "JSON result. Its shape follows the function the endpoint calls."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin not allowed, or forbidden",
             "content": {
               "application/json": {
                 "schema": {

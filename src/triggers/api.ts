@@ -4,7 +4,7 @@ import type { CreateRoutineInput } from "../functions/routines.js";
 import { DEDUP_WINDOW_MS, getDedupSkippedCount } from "../functions/dedup.js";
 import type { HttpRequest } from "@iii-dev/helpers/http";
 import { randomBytes } from "node:crypto";
-import type { Session, CompressedObservation, HookPayload, CommitLink, SessionSummary, HealthSnapshot, AuditQueryResult, AuditMigrationState, Lesson } from "../types.js";
+import type { Session, Memory, CompressedObservation, HookPayload, CommitLink, SessionSummary, HealthSnapshot, AuditQueryResult, AuditMigrationState, Lesson } from "../types.js";
 import { publicSession } from "../types.js";
 import { AUDIT_MIGRATION_STATE_KEY, recordAudit } from "../functions/audit.js";
 import { withKeyedLock } from "../state/keyed-mutex.js";
@@ -441,7 +441,12 @@ export function createStatusReporter(sdk: IIIClient, kv: StateKV, deps: StatusRe
     const idx = getSearchIndex();
     const keywordRebuildRunning = isKeywordRebuildInProgress();
     const keywordRetry = getKeywordRetryStatus();
-    const scan = unindexedScanFor(kv);
+    // External lexical stores (Tantivy) manage their own durable coverage;
+    // scanning against the empty in-memory index would report false warnings.
+    const externalLexical = getLexicalStore() !== null;
+    const scan = externalLexical
+      ? { last: null, run: async () => null }
+      : unindexedScanFor(kv);
     const cached = scan.last && options.scanMaxAgeMs !== undefined && Date.now() - scan.last.at < options.scanMaxAgeMs
       ? scan.last.value
       : null;
@@ -1713,7 +1718,15 @@ export function registerApiTriggers(
       const rawBudget = Number.parseInt(String(req.query_params?.["tokenBudget"] ?? "2000"), 10);
       const tokenBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? Math.min(rawBudget, 100000) : 2000;
       const sessions = await kv.list<Session>(KV.sessions);
-      const { tokensPerObservation, sampleSize } = await measureTokensPerObservation(sessions);
+      const { tokensPerObservation: storedTokensPerObservation, sampleSize } = await measureTokensPerObservation(sessions);
+      // Stored observations are compressed or synthetic, so their JSON size
+      // understates the raw prompt and tool output that would have to be
+      // replayed without memory. Estimate pre-compression input tokens with a
+      // conservative configurable factor (default 1500 tokens per observation).
+      const rawOverride = Number.parseInt(String(getEnvVar("AGENTMEMORY_RAW_TOKEN_ESTIMATE") ?? ""), 10);
+      const tokensPerObservation = Number.isFinite(rawOverride) && rawOverride >= 80 && rawOverride <= 100000
+        ? rawOverride
+        : Math.max(1500, storedTokensPerObservation * 5);
       let observations = 0;
       let full = 0;
       let injected = 0;
@@ -1731,6 +1744,7 @@ export function registerApiTriggers(
         body: {
           tokenBudget,
           tokensPerObservation,
+          storedTokensPerObservation,
           sampleSize,
           observations,
           sessions: sessions.length,
@@ -1746,6 +1760,115 @@ export function registerApiTriggers(
     type: "http",
     function_id: "api::context-estimate",
     config: { api_path: "/agentmemory/context-estimate", http_method: "GET" },
+  });
+
+  // Whole-corpus activity series for the viewer's Memory activity chart.
+  // Zero fills every bucket so 7D, 30D and All Time stay continuous.
+  sdk.registerFunction("api::activity-series",
+    async (req: HttpRequest): Promise<Response> => {
+      const authErr = checkAuth(req, secret);
+      if (authErr) return authErr;
+      const rawRange = Number.parseInt(String(req.query_params?.["range"] ?? "0"), 10);
+      const range = rawRange === 7 || rawRange === 30 ? rawRange : 0;
+      const [sessions, memories] = await Promise.all([
+        kv.list<Session>(KV.sessions),
+        collectAll<Memory>(kv, KV.memories),
+      ]);
+      const dayKey = (d: Date) =>
+        `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+      const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      const yearKey = (d: Date) => String(d.getUTCFullYear());
+      const parse = (v: unknown): Date | null => {
+        if (typeof v !== "string" || !v) return null;
+        const d = new Date(v);
+        return Number.isNaN(d.getTime()) ? null : d;
+      };
+      const now = new Date();
+      let earliest = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+      if (range === 0) {
+        for (const s of sessions) {
+          const d = parse(s?.startedAt);
+          if (d && d < earliest) earliest = d;
+        }
+        for (const m of memories) {
+          const d = parse(m?.updatedAt || m?.createdAt);
+          if (d && d < earliest) earliest = d;
+        }
+      } else {
+        earliest = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - (range - 1)));
+      }
+      const months = (now.getUTCFullYear() - earliest.getUTCFullYear()) * 12 + (now.getUTCMonth() - earliest.getUTCMonth());
+      const bucketMode = range > 0 ? "day" : months > 48 ? "year" : months > 2 ? "month" : "day";
+      const keyFor = (d: Date) =>
+        bucketMode === "year" ? yearKey(d) : bucketMode === "month" ? monthKey(d) : dayKey(d);
+      const buckets: Array<{ key: string; saves: number; starts: number }> = [];
+      const byKey = new Map<string, { key: string; saves: number; starts: number }>();
+      if (bucketMode === "day") {
+        const cursor = new Date(Date.UTC(earliest.getUTCFullYear(), earliest.getUTCMonth(), earliest.getUTCDate()));
+        const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+        let guard = 0;
+        while (cursor <= end && guard++ < 3660) {
+          const b = { key: dayKey(cursor), saves: 0, starts: 0 };
+          buckets.push(b);
+          byKey.set(b.key, b);
+          cursor.setUTCDate(cursor.getUTCDate() + 1);
+        }
+      } else {
+        const cursor = bucketMode === "year"
+          ? new Date(Date.UTC(earliest.getUTCFullYear(), 0, 1))
+          : new Date(Date.UTC(earliest.getUTCFullYear(), earliest.getUTCMonth(), 1));
+        const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+        let guard = 0;
+        while (cursor <= end && guard++ < 600) {
+          const b = { key: keyFor(cursor), saves: 0, starts: 0 };
+          buckets.push(b);
+          byKey.set(b.key, b);
+          if (bucketMode === "year") cursor.setUTCFullYear(cursor.getUTCFullYear() + 1);
+          else cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+        }
+      }
+      const projectCounts = new Map<string, number>();
+      let saves = 0;
+      let starts = 0;
+      for (const m of memories) {
+        if (m?.isLatest === false) continue;
+        const d = parse(m.updatedAt || m.createdAt);
+        if (!d) continue;
+        const bucket = byKey.get(keyFor(d));
+        if (!bucket) continue;
+        bucket.saves++;
+        saves++;
+        const project = String(m.project || "").trim();
+        projectCounts.set(project, (projectCounts.get(project) || 0) + 1);
+      }
+      for (const s of sessions) {
+        const d = parse(s?.startedAt);
+        if (!d) continue;
+        const bucket = byKey.get(keyFor(d));
+        if (!bucket) continue;
+        bucket.starts++;
+        starts++;
+      }
+      const names = new Map<string, number>();
+      const ranked = Array.from(projectCounts, (pair) => {
+        const name = pair[0].split(/[\\/]/).filter(Boolean).pop() || pair[0] || "Unassigned";
+        names.set(name, (names.get(name) || 0) + 1);
+        return { project: pair[0], name, saves: pair[1] };
+      }).sort((a, b) => b.saves - a.saves || a.project.localeCompare(b.project));
+      ranked.forEach((row) => {
+        if ((names.get(row.name) || 0) > 1 && row.project) row.name = row.project;
+      });
+      return {
+        status_code: 200,
+        headers: { "Cache-Control": "no-store" },
+        body: { range, bucketMode, buckets, saves, starts, projects: ranked },
+      };
+    },
+  );
+  sdk.registerTrigger({
+    type: "http",
+    function_id: "api::activity-series",
+    config: { api_path: "/agentmemory/activity-series", http_method: "GET" },
   });
 
   sdk.registerFunction("api::observations",

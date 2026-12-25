@@ -2307,7 +2307,7 @@
       graphEdge: { term: 'Edge', text: 'A relation between two entities, such as "uses", "fixes" or "depends on".' },
       circuitBreaker: { term: 'LLM circuit breaker', text: 'Protects against a failing LLM provider. Closed means calls go through normally. Open means too many recent failures, so calls are paused briefly. Half-open means it is testing whether the provider recovered.' },
       functionCalls: { term: 'Function calls', text: 'How many times agentmemory functions (observe, search, remember, summarize and so on) ran on this store. The totals survive restarts, so old failures stay in them; the recent column says whether a function is failing now.' },
-      contextSaved: { term: 'Context saved (estimate)', text: 'A rough whole corpus estimate of prompt tokens saved by injecting a compact memory context instead of replaying every observation. The average tokens per observation is measured from a sample of stored observation JSON (about 4 characters per token), with a 2,000 token injection budget per session, summed over all sessions and all observations in this store. It is a planning number based on stored observations, not a measured single-conversation saving or an API bill.' },
+      contextSaved: { term: 'Context saved (estimate)', text: 'A rough whole corpus estimate of prompt tokens saved by injecting a compact memory context instead of replaying the raw prompts and tool outputs before compression or summarization. It uses a conservative pre-compression token factor per observation (default 1500, adjustable with AGENTMEMORY_RAW_TOKEN_ESTIMATE) and a 2,000 token injection budget per session, summed over all sessions and all observations in this store. It is a planning number, not a measured single-conversation saving or an actual API bill.' },
       costSaved: { term: 'Cost saved (estimate)', text: 'Rough input-token cost saved across the whole corpus by the compact memory context, using the estimated saved tokens above and current per-million input rates: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off-peak DeepSeek API). Excludes cached-input discounts and long-context surcharges.' },
       heap: { term: 'Heap', text: 'JavaScript memory the worker is using, compared with the limit it may grow to. Warnings only matter when the process is also large overall.' },
       rss: { term: 'RSS', text: 'Total memory the worker process holds from the operating system, including code and buffers.' },
@@ -2329,7 +2329,7 @@
 
     var state = {
       activeTab: 'dashboard',
-      dashboard: { loaded: false, setup: 0, range: 0, day: null },
+      dashboard: { loaded: false, setup: 0, range: 0, day: null, serverSeries: null, serverRange: null },
       contextEstimate: null,
       graph: { loaded: false, loading: false, dirty: false, nodeMap: {}, edgeMap: {}, degrees: {}, rev: 0, localDegree: null, localDegreeRev: -1, stats: null, hidden: {}, search: '', searchOpen: false, searchIndex: 0, selectedId: null, detail: null, queryError: null, disabledInfo: null, warning: '', truncated: false, totalNodes: 0, totalEdges: 0, requestSeq: 0, searchRequestSeq: 0, resetSeq: 0, generation: undefined, fetches: 0, patches: 0, lastPatchAt: 0, fresh: {}, simStale: false, showUnlinked: false, fileNames: null, fileNameRev: -1, rebuildResult: '', migration: null, migrationTimer: null, migrationLast: null },
       memories: { search: '', typeFilter: '', projectFilter: '', agentFilter: '', selectedId: null, nextCursor: null, loadingMore: false, searchIds: null, searchMode: '', searching: false, query: null, facets: null, checked: {}, editing: null, saving: false, pendingId: null, fetches: {}, diffId: null, error: '' },
@@ -2832,7 +2832,15 @@
         var fetchOpts = Object.assign({}, opts || {}, { headers: headers });
         var readErrorBody = fetchOpts.readErrorBody;
         delete fetchOpts.readErrorBody;
-        var res = await fetch(url, fetchOpts);
+        var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        var timer = controller ? setTimeout(function() { controller.abort(); }, 25000) : null;
+        if (controller) fetchOpts.signal = controller.signal;
+        var res;
+        try {
+          res = await fetch(url, fetchOpts);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
         if (!res.ok) {
           if (res.status === 401) showViewerAuthPrompt();
           console.warn('[viewer] API ' + (fetchOpts.method || 'GET') + ' ' + path + ' returned ' + res.status);
@@ -3552,11 +3560,43 @@
       var dash = state.dashboard;
       var range = dash.range === undefined ? 0 : dash.range;
       dash.range = range;
-      var series = dash.series = activitySeries(memories, sessions, range, new Date());
+      if (typeof apiGet === 'function' && dash.serverRange !== range && (!dash.activitySeriesRequest || dash.activitySeriesRequest.range !== range)) {
+        dash.activitySeriesRequest = { range: range };
+        var seriesReq = apiGet('activity-series?range=' + range);
+        if (seriesReq && typeof seriesReq.then === 'function') {
+          dash.activitySeriesRequest = { range: range };
+          seriesReq.then(function(data) {
+            dash.activitySeriesRequest = null;
+            if (!data || !Array.isArray(data.buckets)) return;
+            var dayFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+            var monthFmt = new Intl.DateTimeFormat('en-US', { month: 'short', year: '2-digit' });
+            var days = data.buckets.map(function(b) {
+              var label = b.key;
+              if (/^\d{4}-\d{2}-\d{2}$/.test(b.key)) label = dayFmt.format(new Date(b.key + 'T00:00:00'));
+              else if (/^\d{4}-\d{2}$/.test(b.key)) label = monthFmt.format(new Date(b.key + '-01T00:00:00'));
+              return { key: b.key, label: label, saves: b.saves || 0, starts: b.starts || 0 };
+            });
+            dash.serverRange = range;
+            dash.serverSeries = { days: days, saves: data.saves || 0, starts: data.starts || 0,
+              projects: data.projects || [], bucketMode: data.bucketMode || 'day', wholeCorpus: true };
+            markDirty(['dashboard']);
+          }).catch(function() { dash.activitySeriesRequest = null; });
+        } else if (typeof setTimeout === 'function') {
+          setTimeout(function() { dash.activitySeriesRequest = null; }, 30000);
+        }
+      }
+      var serverSeries = dash.serverRange === range ? dash.serverSeries : null;
+      var series = dash.series = serverSeries || activitySeries(memories, sessions, range, new Date());
       var loadError = state.memories.loadError || state.sessions.loadError;
       var loaded = store.loaded.memory && store.loaded.session;
-      var scope = 'Latest versions by last save · ' + fmtNum(memories.length) + ' loaded ' + (memories.length === 1 ? 'memory' : 'memories') + ' and ' + fmtNum(sessions.length) + (sessions.length === 1 ? ' session.' : ' sessions.');
-      if (state.memories.nextCursor || state.sessions.nextCursor) scope += ' Partial history.';
+      var scope;
+      if (serverSeries) {
+        var unit = serverSeries.bucketMode === 'year' ? 'yearly' : serverSeries.bucketMode === 'month' ? 'monthly' : 'daily';
+        scope = 'Whole corpus · ' + fmtNum(series.days.length) + ' ' + unit + ' buckets · all projects and sessions.';
+      } else {
+        scope = 'Latest versions by last save · ' + fmtNum(memories.length) + ' loaded ' + (memories.length === 1 ? 'memory' : 'memories') + ' and ' + fmtNum(sessions.length) + (sessions.length === 1 ? ' session.' : ' sessions.');
+        if (state.memories.nextCursor || state.sessions.nextCursor) scope += ' Partial history.';
+      }
       var html = '<div class="activity-pair"><section class="card activity-chart"><div class="activity-header"><h3 class="card-title">Memory activity</h3>' +
         '<div class="view-switch" role="group" aria-label="Activity and project date range">' +
         [{ n: 0, label: 'All Time', aria: 'All time' }, { n: 7, label: '7D', aria: 'Last 7 days' }, { n: 30, label: '30D', aria: 'Last 30 days' }].map(function(o) {
@@ -3570,7 +3610,7 @@
         html += activityChart(series);
         html += '<p class="activity-scope">' + scope + '</p>';
       }
-      html += '</section><section class="card project-chart"><h3 class="card-title">Top projects</h3><p class="activity-scope">' + (range === 0 ? 'Memory saves across all loaded time' : 'Memory saves in the last ' + range + ' days') + '</p>';
+      html += '</section><section class="card project-chart"><h3 class="card-title">Top projects</h3><p class="activity-scope">' + (serverSeries ? (range === 0 ? 'Memory saves across all projects' : 'Memory saves in the last ' + range + ' days') : (range === 0 ? 'Memory saves across all loaded time' : 'Memory saves in the last ' + range + ' days')) + '</p>';
       if (loadError) html += '<p class="activity-empty">Project counts are unavailable.</p>';
       else if (!loaded) html += skeleton(4);
       else if (!series.projects.length) html += '<p class="activity-empty">No memories saved in the loaded records for these dates.</p>';
@@ -9767,7 +9807,7 @@
     var wsHasConnected = false;
     var wsOpenedAt = null;
     var OFFLINE_AFTER_RETRIES = 3;
-    var HEALTH_STALE_MS = 90000;
+    var HEALTH_STALE_MS = 300000;
     var conn = { state: 'connecting', nextRetryAt: 0, lostAt: 0, tokenRejected: false };
     var liveAbortController = null;
 
