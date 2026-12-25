@@ -14,7 +14,7 @@ import { getAgentId, getEnvVar, getFinalizeIdleMs, isAutoCompressEnabled } from 
 import { buildSyntheticCompression } from "./compress-synthetic.js";
 import { isCaptureKey, markCaptureEventDeleted } from "../capture/event-record.js";
 import { claimBackfillPrompt, isBackfillPrompt, recordLivePrompt } from "../capture/prompt-ledger.js";
-import { getEmbeddingProvider, getSearchIndex, getVectorIndex, scheduleIndexSave, vectorIndexAddGuarded, vectorIndexRemove } from "./search.js";
+import { getEmbeddingProvider, getLexicalStore, getSearchIndex, getVectorIndex, scheduleIndexSave, vectorIndexAddGuarded, vectorIndexRemove } from "./search.js";
 import { unindexObservationSession } from "../state/obs-index.js";
 import { safeAudit } from "./audit.js";
 import { SESSION_OWNER_ERROR, sessionOwnerConflict } from "./session-owner.js";
@@ -527,7 +527,10 @@ export function registerObserveFunction(
           });
         }
 
-        getSearchIndex().add(synthetic);
+        // With an external durable lexical store (Tantivy), per-observation
+        // add/commit on a ~1M-doc index costs ~1s; the external index is
+        // reconciled in bulk instead of on the capture hot path.
+        if (!getLexicalStore()) getSearchIndex().add(synthetic);
         scheduleIndexSave();
         await indexCapture(synthetic);
         emitLiveEvent({
