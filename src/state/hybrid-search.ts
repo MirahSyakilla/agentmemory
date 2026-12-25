@@ -58,6 +58,10 @@ export class HybridSearch {
   >();
   private readonly queryEmbeddingCacheTtlMs = 5 * 60 * 1000;
   private readonly queryEmbeddingCacheMaxEntries = 256;
+  // Opt-in parity with 0.9.29: avoids a ~400ms remote embedding round-trip
+  // on repeated queries. Default off to preserve upstream 0.9.40 behavior.
+  private readonly queryEmbeddingCacheEnabled =
+    process.env.AGENTMEMORY_QUERY_EMBEDDING_CACHE === "true";
 
   constructor(
     private bm25: SearchIndex,
@@ -127,25 +131,29 @@ export class HybridSearch {
     const key = query.trim().replace(/\s+/g, " ").toLowerCase();
     const providerKey = `${this.embeddingProvider.name}:${this.embeddingProvider.dimensions}`;
     const inFlightKey = `${providerKey}\0${key}`;
-    const cached = this.queryEmbeddingCache.get(key);
-    if (cached && cached.provider === providerKey && cached.expiresAt > now) {
-      return cached.embedding;
+    if (this.queryEmbeddingCacheEnabled) {
+      const cached = this.queryEmbeddingCache.get(key);
+      if (cached && cached.provider === providerKey && cached.expiresAt > now) {
+        return cached.embedding;
+      }
+      const inFlight = this.queryEmbeddingInFlight.get(inFlightKey);
+      if (inFlight) return inFlight;
     }
-    const inFlight = this.queryEmbeddingInFlight.get(inFlightKey);
-    if (inFlight) return inFlight;
     const pending = this.embeddingProvider
       .embed(query)
       .then((embedding) => {
-        this.queryEmbeddingCache.delete(key);
-        this.queryEmbeddingCache.set(key, {
-          provider: providerKey,
-          embedding,
-          expiresAt: now + this.queryEmbeddingCacheTtlMs,
-        });
-        while (this.queryEmbeddingCache.size > this.queryEmbeddingCacheMaxEntries) {
-          const oldest = this.queryEmbeddingCache.keys().next().value;
-          if (!oldest) break;
-          this.queryEmbeddingCache.delete(oldest);
+        if (this.queryEmbeddingCacheEnabled) {
+          this.queryEmbeddingCache.delete(key);
+          this.queryEmbeddingCache.set(key, {
+            provider: providerKey,
+            embedding,
+            expiresAt: now + this.queryEmbeddingCacheTtlMs,
+          });
+          while (this.queryEmbeddingCache.size > this.queryEmbeddingCacheMaxEntries) {
+            const oldest = this.queryEmbeddingCache.keys().next().value;
+            if (!oldest) break;
+            this.queryEmbeddingCache.delete(oldest);
+          }
         }
         return embedding;
       })
