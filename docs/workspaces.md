@@ -1,14 +1,18 @@
 # Private and team workspaces
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Follow [docs/fork-install.md](fork-install.md) to set up those backends and start the daemon; leaving the external backend switches unset restores upstream 0.9.40 file state. The example `.env` sets the REST API on 3111 and the viewer on 4113. For OpenCode clients, that guide wires the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`, which also runs the workspace tools shown below.
+
 A local agent, a cloud worker and a scheduled bot can use the same HTTP operation through `POST /agentmemory/workspace`. Each client gets its own random bearer token. The worker derives the author from that token. Omitting `team` selects the author's private records. An explicit team selects only that team's records. A stable `project` is required in both modes.
 
-This endpoint uses separate state scopes. Your existing memories, legacy team feed, admin API and MCP tools retain their current semantics. The default server secret cannot grant workspace access on its own. Keep the engine, state files, viewer, admin credentials and administrative routes private. Expose only the workspace endpoints you need through an authenticated TLS proxy when clients run remotely. Use one agentmemory writer process per state store. The per-scope mutex and index cache are local to that worker.
+This endpoint uses separate state scopes. Your existing memories, legacy team feed, admin API and MCP tools retain their current semantics. The default server secret cannot grant workspace access on its own. Keep the engine, databases, state files, viewer, admin credentials and administrative routes private. Expose only the workspace endpoints you need through an authenticated TLS proxy when clients run remotely. Use one agentmemory writer process per state store. The per-scope mutex and index cache are local to that worker.
 
-The examples follow the current source. If workspace endpoints or tools are missing from a release, [build from the checkout](../README.md#from-source) and use its matching stdio entry point. See the [agent workflow](../plugin/skills/agentmemory-workspaces/SKILL.md) and [generated workspace tool reference](../plugin/skills/agentmemory-workspaces/REFERENCE.md).
+The examples follow the current source. If workspace endpoints or tools are missing from a release, [build from the checkout](fork-install.md) and use the fork's `dist/standalone.mjs` stdio entry point. See the [agent workflow](../plugin/skills/agentmemory-workspaces/SKILL.md) and [generated workspace tool reference](../plugin/skills/agentmemory-workspaces/REFERENCE.md).
 
 ## Provision a client
 
-Keep the normal server secret enabled. Put `workspaces.json` in the server's data directory, beside its state store. Only the server administrator should be able to change this file. Missing, invalid or ambiguous policies deny access. Each principal ID and token hash must be unique.
+Keep the normal server secret enabled. Put `workspaces.json` in the server's data directory (the `AGENTMEMORY_DATA_DIR` from your `.env`). Only the server administrator should be able to change this file. Missing, invalid or ambiguous policies deny access. Each principal ID and token hash must be unique.
 
 Generate a different random token per principal in a secret manager. The shell examples use `AM_WORKSPACE_TOKEN` for the current principal and `AM_URL` for the server origin, such as `http://127.0.0.1:3111` for local development. The following prints only its SHA-256 digest. Use a random token of at least 32 bytes encoded as hex or base64url.
 
@@ -37,7 +41,7 @@ Replace both placeholders below with distinct lowercase hex digests. Use a tempo
 
 ## Connect an MCP client
 
-For Streamable HTTP, connect directly to `/agentmemory/workspace/mcp` with the client’s bearer token. For stdio, supply the server origin without a path, query, fragment or embedded credentials. Pass the token through the MCP process environment. From a built checkout, launch the shim with the following command.
+For Streamable HTTP, connect directly to `/agentmemory/workspace/mcp` with the client’s bearer token. For stdio, supply the server origin without a path, query, fragment or embedded credentials. Pass the token through the MCP process environment. From a built checkout, launch `dist/standalone.mjs`, the standalone MCP bundled with this fork:
 
 ```sh
 AGENTMEMORY_URL="$AM_URL" AGENTMEMORY_WORKSPACE_TOKEN="$AM_WORKSPACE_TOKEN" node dist/standalone.mjs
@@ -182,7 +186,7 @@ Workers may receive a job more than once during its execution window. Use the jo
 
 The index holds up to 4,096 pending entries per scope and 16 scopes per state client. Completed jobs take no index space. Eviction, a storage error, a backward clock change or an unindexed job reaching its delivery time triggers reconciliation on the next claim. Cold starts and large active backlogs can still require a full scan. During file recovery the worker fetches the next page from iii while verifying the previous page, repairs stale entries in order, and drops completed jobs from the scan as each page finishes. It checks recovery files missing from iii before granting a lease. Redis queues continue to check the store on every claim.
 
-With the [default file store](reliability/state-storage.md), AgentMemory syncs the latest workspace record or job transition to a private recovery file before acknowledging it. After a state worker restart, authorized reads and claims restore missing or older rows. A completed or cancelled job stays closed. Workers should check for due jobs at startup, after reconnecting and when a lease or schedule becomes due. Notifications can be missed while a worker is offline.
+With the [upstream default file store](reliability/state-storage.md) (when the external backend switches are unset), AgentMemory syncs the latest workspace record or job transition to a private recovery file before acknowledging it. After a state worker restart, authorized reads and claims restore missing or older rows. In this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup, durability and recovery come from those local databases instead; see [docs/fork-operations.md](fork-operations.md) for backups. A completed or cancelled job stays closed. Workers should check for due jobs at startup, after reconnecting and when a lease or schedule becomes due. Notifications can be missed while a worker is offline.
 
 If the server returns 503 during a write or the connection drops, the outcome can be uncertain. Retry the original request with the same identity and event ID. For a job transition, check its status or lease first. A different worker saving a result with the same event ID is a different writer. Deduplicate external actions at the receiver across workers. Keep an independent record of consequential actions. Audit logging remains best effort.
 

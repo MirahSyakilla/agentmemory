@@ -1,17 +1,21 @@
-# agentmemory — Agent Instructions
+# agentmemory - Agent Instructions
+
+This is a personal fork of AgentMemory 0.9.40. It keeps the upstream feature set and adds opt in external backends: PostgreSQL for KV and sessions, Qdrant for 3072 dim vectors, Neo4j for the graph, and Tantivy for lexical search. Leave the backend switches unset to get upstream file state behavior. Everything binds to localhost, optionally behind a key based SSH tunnel and an encrypted disk.
+
+For setup from scratch use [docs/fork-install.md](docs/fork-install.md). For backups, graph index migration, compression and troubleshooting use [docs/fork-operations.md](docs/fork-operations.md). Upstream install commands and pointers in the rest of this file still apply to stock 0.9.40, not to this fork's local build.
 
 ## Architecture
 
 agentmemory is a persistent memory system for AI coding agents, built on iii-engine's three primitives (Worker/Function/Trigger). Everything goes through `registerFunction`/`registerTrigger`/`sdk.trigger()` — never bypass iii-engine with standalone SQLite or in-process alternatives.
 
 - **Engine**: iii-sdk 0.25.1 with @iii-dev/helpers 0.25.1 (Worker Compose-managed iii-engine 0.25.1 on port 49134; the client type is `IIIClient`, HTTP requests are `HttpRequest` from `@iii-dev/helpers/http`)
-- **State**: iii state worker with a file-backed KV store by default (`./data/state_store.db`); Docker pins `save_interval_ms` to 2000 ms
+- **State**: iii state worker with a file-backed KV store by default (`./data/state_store.db`); Docker pins `save_interval_ms` to 2000 ms. In this fork the opt in backend switches (`AGENTMEMORY_METADATA_BACKEND=postgres`, `AGENTMEMORY_GRAPH_BACKEND=neo4j`, `AGENTMEMORY_LEXICAL_BACKEND=tantivy`, `AGENTMEMORY_VECTOR_BACKEND=qdrant`, `AGENTMEMORY_BLOB_BACKEND=filesystem`, `GRAPH_EXTRACTION_ENABLED=true`) wire PostgreSQL, Neo4j, Tantivy and Qdrant instead; see `docs/fork-install.md`
 - **Build**: TypeScript → ESM via tsdown, output to `dist/`
 - **Test**: vitest (`npm test` excludes integration tests)
 
 ## Consistency Rules
 
-**Before every commit, run `npm run docs:sync` and commit what it changes.** It computes MCP tool counts (all, core, local fallback), REST endpoints, skills, hooks, tests, iii functions, source files, lines of code and KV scopes from the source, and rewrites them in README.md, the translated READMEs, AGENTS.md, INSTALL_FOR_AGENTS.md, plugin manifests, integration READMEs, the stat badges and the `src/index.ts` banner. The last synced values live in `scripts/docs-sync.state.json`; commit that file with the rest. `npm run docs:check` exits non-zero when anything is out of date. When the sync prints `check <fact> <old> left in <file>`, open that line: either fix it by hand or add its noun to the fact in `scripts/docs-sync.ts` so the next sync catches it. Never hand-edit these numbers or versions in the docs; change the source and sync. The same sync renders the README diagrams in `assets/diagrams/` from `scripts/readme-diagrams.ts`: their counts, ports, RRF k, token budget and per-session cap come from the source, and the check fails when a diagram names an environment variable that no longer exists in `src/`. Edit the generator, never the SVG files.
+**Before every commit, run `npm run docs:sync` and commit what it changes.** It computes MCP tool counts (all, core, local fallback), REST endpoints, skills, hooks, tests, iii functions, source files, lines of code and KV scopes from the source, and rewrites them in README.md, the translated READMEs, AGENTS.md, INSTALL_FOR_AGENTS.md, plugin manifests, integration READMEs, the stat badges and the `src/index.ts` banner. It does not rewrite this fork's setup and operations guides, `docs/fork-install.md` and `docs/fork-operations.md`; keep those aligned by hand with the backend switches and viewer behavior. The last synced values live in `scripts/docs-sync.state.json`; commit that file with the rest. `npm run docs:check` exits non-zero when anything is out of date. When the sync prints `check <fact> <old> left in <file>`, open that line: either fix it by hand or add its noun to the fact in `scripts/docs-sync.ts` so the next sync catches it. Never hand-edit these numbers or versions in the docs; change the source and sync. The same sync renders the README diagrams in `assets/diagrams/` from `scripts/readme-diagrams.ts`: their counts, ports, RRF k, token budget and per-session cap come from the source, and the check fails when a diagram names an environment variable that no longer exists in `src/`. Edit the generator, never the SVG files.
 
 **When adding or removing MCP tools, update:**
 1. For personal tools, update `src/mcp/tools-registry.ts` and its `getAllTools()` array. For workspace operations, update `src/functions/workspace-schema.ts` and `src/mcp/workspace-tools.ts`. Keep workspace credentials separate from the personal server secret.

@@ -1,5 +1,24 @@
 # Security Policy
 
+## This fork's local deployment
+
+This personal fork of 0.9.40 runs on localhost and is intended for a single user or a small self hosted setup. The setup in [docs/fork-install.md](docs/fork-install.md) binds REST (3111), viewer (4113), engine (49134), PostgreSQL (5432), Qdrant (6333) and Neo4j (7474, 7687) to `127.0.0.1` only. Keep that binding. Use a local firewall or uid based rule if other users share the host, and never expose those ports directly to the network.
+
+For remote access, use a key based SSH tunnel rather than opening ports publicly. For example, from your client machine:
+
+```bash
+ssh -N \
+  -L 3111:127.0.0.1:3111 \
+  -L 4113:127.0.0.1:4113 \
+  user@your-host
+```
+
+Authentication uses a bearer secret. Generate `AGENTMEMORY_SECRET` with `openssl rand -hex 32` and keep it, along with database passwords and LLM or embedding provider keys, in a 600 env file selected by `AGENTMEMORY_ENV_FILE` (typically `~/.agentmemory/.env`). Do not put secrets in shell history, process arguments, committed files or dashboards. When reporting an issue, redact all bearer values and private memory contents.
+
+If the host is shared or untrusted, put the PostgreSQL, Qdrant, Neo4j, Tantivy and blob directories on an encrypted volume and keep the encryption key on your local machine only. Include the env file in encrypted backups stored off the host; see [docs/fork-operations.md](docs/fork-operations.md) for the backup set.
+
+The rest of this policy describes the upstream 0.9.40 project, including its reporting channels and supported versions. For fork specific hardening and operations, follow `docs/fork-install.md` and `docs/fork-operations.md`.
+
 ## Reporting a vulnerability
 
 **Do not open a public GitHub issue for a suspected vulnerability.**

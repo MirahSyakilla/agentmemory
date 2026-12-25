@@ -1,5 +1,11 @@
 # AgentMemory ranked first in six local retrieval comparisons
 
+## Archived upstream results (stock file state)
+
+This report covers an upstream AgentMemory 0.9.37 development candidate on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current preliminary numbers, see [README.md](../../README.md).
+
+---
+
 On 15 December 2026, the AgentMemory 0.9.37 candidate had the highest evidence coverage at three cutoffs on both HotpotQA and LoCoMo. We compared it with archived local runs of Mem0, Supermemory Local, LangGraph, Hindsight and a SQLite FTS5 baseline. Each question was scored three ways. The six comparisons use two datasets.
 
 At 400 tokens, AgentMemory retrieved every supporting sentence for **175 of 200 HotpotQA questions (87.5%)**. Mem0 covered 145 (72.5%). On LoCoMo, AgentMemory found all required turns for **978 of 1,531 questions (63.88%)**. Mem0 covered 914 (59.70%).

@@ -1,5 +1,7 @@
 # Contributing to agentmemory
 
+Fork note: this is a personal fork of AgentMemory 0.9.40. Its setup guide is [docs/fork-install.md](docs/fork-install.md) and its operations guide is [docs/fork-operations.md](docs/fork-operations.md). External PostgreSQL, Qdrant, Neo4j and Tantivy backends are opt in through the environment switches in `docs/fork-install.md`; leaving them unset keeps upstream file state behavior. The upstream issue, PR and release pointers below still describe stock 0.9.40, not this fork's local workflow. When changing backend wiring or viewer behavior, update the fork guides alongside the code, and pause any local daemon on port 3111 before running `npm test`.
+
 Thanks for taking an interest. This file is the short path from "I have an idea" to "it's in main."
 
 ## Ground rules

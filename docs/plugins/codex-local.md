@@ -1,5 +1,9 @@
 # Agent Memory for local Codex
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Use the [installation guide](../fork-install.md) to build and start the daemon with those backends; leaving the external backend switches unset restores upstream 0.9.40 file state. The example `.env` sets the REST API on 3111 and the viewer on 4113. For OpenCode clients, that guide also covers the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`.
+
 The local plugin connects Codex to a running Agent Memory daemon through a bundled
 stdio MCP bridge. Agents configured against that daemon share its personal store.
 The plugin includes skills, the daemon's enabled tools, resources and prompts.
@@ -8,7 +12,7 @@ The local package includes optional capture hooks. The review package omits them
 The daemon controls tool discovery. `AGENTMEMORY_TOOLS=core` limits the list.
 Slot tools require `AGENTMEMORY_SLOTS=true` and the full tool mode. Reconnect
 after restarting the daemon with new settings. For team data and scheduled jobs,
-set up a [workspace connection](https://github.com/rohitg00/agentmemory/blob/main/docs/workspaces.md)
+set up a [workspace connection](../workspaces.md)
 with a separate token. The bundled bridge serves personal tools.
 
 ## Official listing
@@ -20,8 +24,9 @@ Choose the repository plugin instead if you want the bridge and hooks bundled.
 
 ## Build and try the current source
 
-Use Node.js 20 or later. Packaging uses `zip` on macOS and Linux and the system
-`tar.exe` on Windows. Run these commands from the repository root.
+Use Node.js 24 or 26 for this fork (see [fork-install.md](../fork-install.md));
+upstream accepts Node.js 20 or later. Packaging uses `zip` on macOS and Linux and
+the system `tar.exe` on Windows. Run these commands from the repository root.
 
 ```sh
 npm install --legacy-peer-deps --no-audit --no-fund
@@ -160,8 +165,9 @@ check passes. The check does not establish OpenAI directory eligibility.
 
 ## Data and costs
 
-Basic keyword recall requires no model key. Storage remains in the configured
-daemon's local state. Local embeddings need an optional model download and local
+Basic keyword recall requires no model key. Storage stays in the configured
+daemon's backend: PostgreSQL, Qdrant, Neo4j and Tantivy on localhost in this fork,
+or the upstream file state store when those switches are unset. Local embeddings need an optional model download and local
 compute. Compression, reflection, and external embeddings can use model tokens
 and send selected content to the configured provider. Context injection consumes
 the coding agent's context budget. Enable these features deliberately.
@@ -185,7 +191,7 @@ before a new upload. Confirm local stdio support and the reviewer environment
 before sending the review archive. Approval for skills alone does not establish
 eligibility for a local server or hooks.
 
-Use the [submission checklist](https://github.com/rohitg00/agentmemory/blob/main/docs/plugins/codex-submission.md)
+Use the [submission checklist](codex-submission.md)
 for reviewer scenarios, privacy, terms, support and demo requirements. Rebuild
 and repeat the artifact tests on the release commit before distributing.
 

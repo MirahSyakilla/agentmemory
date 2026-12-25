@@ -1,18 +1,22 @@
 # Terminal plugins for AgentMemory
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Follow [docs/fork-install.md](../fork-install.md) to build the checkout, write `~/.agentmemory/.env` and start the daemon with `node dist/cli.mjs --tools all`. Leaving the external backend switches unset restores upstream 0.9.40 file state. For OpenCode clients, that guide wires the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`.
+
 Use these plugins to save a project decision in one agent and retrieve it in another. They expose tools for explicit memory operations. Installing them does not turn on background capture.
 
-Start the server once with `npx -y @agentmemory/agentmemory@latest` on a machine with Node.js 20 or newer. Keep it running. If your client already has an AgentMemory MCP entry, keep that connection or remove it before adding a plugin.
+Start this fork's server once on a machine with Node.js 24 or 26, as in [fork-install.md](../fork-install.md). Keep it running. If your client already has an AgentMemory MCP entry (for example `dist/standalone.mjs`), keep that connection or remove it before adding a plugin. Upstream's `npx -y @agentmemory/agentmemory@latest` installs the stock file state package and does not start this fork's databases.
 
 Review the source and permissions first. The commands below track the repository's main branch. For a reviewed checkout, use the local path in each section instead. Use a clean checkout without credentials, dependencies or local data because clients can copy the entire directory.
 
-Use the [file importer](../import.md) to bring over existing decisions. For example, `npx -y @agentmemory/agentmemory@latest import markdown MEMORY.md --project shop --dry-run` previews a notes file offline. Review the filtered text before saving.
+Use the [file importer](../import.md) to bring over existing decisions. For example, `node dist/cli.mjs import markdown MEMORY.md --project shop --dry-run` previews a notes file offline. Review the filtered text before saving.
 
-To preview [Entire checkpoints](../../integrations/entire/), run `npx -y @agentmemory/agentmemory@latest import entire --dry-run` in the repository with Git and the Entire CLI on your `PATH`. The preview works with AgentMemory stopped. Entire may fetch from its remote.
+To preview [Entire checkpoints](../../integrations/entire/), run `node dist/cli.mjs import entire --dry-run` in the repository with Git and the Entire CLI on your `PATH`. The preview works with AgentMemory stopped. Entire may fetch from its remote.
 
 ## Grok Build TUI
 
-Review the [terminal plugin](../../integrations/grok/) before using `--trust`. The plugin adds a project-memory skill and launches `@agentmemory/mcp` through npx. It requires the running server and does not switch to a separate fallback store.
+Review the [terminal plugin](../../integrations/grok/) before using `--trust`. The upstream plugin adds a project-memory skill and launches `@agentmemory/mcp` through npx. It requires the running server and does not switch to a separate fallback store. To connect this fork's daemon instead, replace the MCP entry with `dist/standalone.mjs` and `AGENTMEMORY_URL` as shown in [fork-install.md](../fork-install.md).
 
 ```sh
 grok plugin install rohitg00/agentmemory#integrations/grok --trust
@@ -32,7 +36,7 @@ Run these commands **inside Kimi**. The [repository plugin](../../.kimi-plugin/p
 /plugins info agentmemory
 ```
 
-From a clean checkout, use `/plugins install .` in Kimi. Confirm that the agentmemory MCP server is enabled. If you only want MCP, merge the [standard MCP entry](../../README.md#standard-mcp-block) into `~/.kimi-code/mcp.json` instead.
+From a clean checkout, use `/plugins install .` in Kimi. Confirm that the agentmemory MCP server is enabled. If you only want MCP, merge the [standalone MCP entry](../fork-install.md#step-5-wire-an-opencode-client) pointing at `dist/standalone.mjs` into `~/.kimi-code/mcp.json` instead.
 
 ## Qwen Code
 
@@ -60,6 +64,6 @@ From a checkout, run `gemini extensions install .`. Restart the client and check
 
 1. Pick a disposable project, a fresh marker such as `orchid7f23` and a harmless command. Ask the client to call `memory_save` with your `project` ID, type `workflow` and content such as `orchid7f23 Project test command is pytest -q`. Substitute your marker and command. Omit `ttlDays` for a permanent memory. Record the returned ID.
 2. Open a fresh session, optionally in another client. Ask it to call `memory_recall` with the same `project` ID, your marker as the `query` and `targetLayer` set to `memory`. Withhold the command and memory ID. Check that the tool returns both.
-3. If the agent cannot retrieve the record, check tool permissions, project scope and `npx -y @agentmemory/agentmemory@latest status`. A client can finish successfully even when tool access was denied. Keep the server secret out of chat.
+3. If the agent cannot retrieve the record, check tool permissions, project scope and `node dist/cli.mjs status`, plus `/agentmemory/health` with your `AGENTMEMORY_SECRET`. A client can finish successfully even when tool access was denied. Keep the server secret out of chat.
 
 For [cloud and team agents](../workspaces.md), configure a separate workspace connection with a scoped token. The plugins above use personal memory.

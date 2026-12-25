@@ -9,3 +9,5 @@ Result order reflects reranking within that candidate window. Candidates after t
 Expanded queries first merge their hybrid results, then rerank the merged window once against the original query. Model logits from different queries are not blended with hybrid retrieval scores.
 
 If any candidate fails inference or returns an invalid score, the entire request keeps its original hybrid ordering and scores. A failed model load also preserves those results; a later search may retry loading after a one-minute cooldown. Concurrent searches share model loading. Reranking stays disabled unless explicitly enabled.
+
+This local reranker is independent of this fork's external storage backends. With `AGENTMEMORY_METADATA_BACKEND=postgres`, `AGENTMEMORY_LEXICAL_BACKEND=tantivy`, `AGENTMEMORY_VECTOR_BACKEND=qdrant` and `AGENTMEMORY_GRAPH_BACKEND=neo4j`, the first 20 hybrid candidates come from those stores and are reranked locally in the same window. Set `AGENTMEMORY_QUERY_EMBEDDING_CACHE=true` to cache query embeddings for five minutes and avoid a roughly 400 ms remote Gemini embedding call on repeated queries.

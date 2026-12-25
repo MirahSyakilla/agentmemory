@@ -35,6 +35,27 @@ Its optional lesson list accompanies mixed search only. Use `memory_lesson_recal
 for lessons and `memory_insight_list` for insights. Layer selection is separate
 from `project` and `agentId`; preserve scope filters when expanding results.
 
+## Fork search backends
+
+Leave the backend switches unset to get the upstream 0.9.40 file state behavior
+described in the rest of this page. With this fork's opt-in backends enabled,
+hybrid search reads lexical candidates from Tantivy
+(`AGENTMEMORY_LEXICAL_BACKEND=tantivy`), vectors from Qdrant
+(`AGENTMEMORY_VECTOR_BACKEND=qdrant`), graph evidence from Neo4j
+(`AGENTMEMORY_GRAPH_BACKEND=neo4j`) and stored records from PostgreSQL
+(`AGENTMEMORY_METADATA_BACKEND=postgres`). `status.index` reports the Tantivy
+document count and Qdrant vector count rather than in-memory index sizes.
+
+Set `AGENTMEMORY_QUERY_EMBEDDING_CACHE=true` to cache query embeddings for five
+minutes (up to 256 entries), avoiding a roughly 400 ms remote Gemini embedding
+call on repeated queries. It is off by default to preserve upstream behavior;
+a cold or disabled cache can add hundreds of milliseconds to search p50.
+
+The external lexical and vector indexes hold a bounded subset of a very large
+corpus, which trades exact query recall for search speed relative to the
+upstream in-memory BM25 index over every observation. See [README.md](../README.md)
+for this fork's measured latency and recall numbers.
+
 ## Hand off a decision to a cloud worker or scheduled bot
 
 Use [workspace tokens](workspaces.md) to grant a worker access to a team’s
@@ -184,6 +205,9 @@ length divided by three, rounded up. `token_budget` caps that estimate. It is no
 an exact model-token count or a cap on the whole response. The JSON envelope,
 recovery metadata, and narrative `text` copy add overhead outside that estimate.
 Use compact recall followed by selective expansion when response size matters.
+This estimate is separate from `rawTokens`, measured at capture time and averaged
+by `GET /agentmemory/context-estimate` for the viewer's Context saved and Cost
+saved cards; see [compression recovery](reliability/compression-recovery.md).
 
 ## Request quotes with a hard size limit
 

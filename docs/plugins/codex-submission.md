@@ -1,5 +1,9 @@
 # Local MCP submission preparation
 
+## This fork's setup
+
+This checklist is an upstream submission draft for the public Codex plugin packages. For this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup, follow [docs/fork-install.md](../fork-install.md) instead of installing the public npm package. Leaving the external backend switches unset gives upstream 0.9.40 file state. For OpenCode, the fork provides the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`.
+
 This draft covers the local stdio bridge in `agentmemory-codex-review`. The
 [skills-only listing](codex-local.md#official-listing) and the
 [local plugin with hooks](codex-local.md#build-and-try-the-current-source) have

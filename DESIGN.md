@@ -1,5 +1,7 @@
 # Design System Inspired by Lamborghini
 
+This document describes the upstream marketing design system. It is kept for reference and is not the design spec for this fork's viewer. The fork's viewer uses five Overview cards (Memories, Observations, Sessions, Context saved, Cost saved), an All Time activity chart, measured `rawTokens` for context and cost estimates, and a Graph tab that shows migration stage, progress bar, counts and ETA while polling `/agentmemory/graph/index`. See [README.md](README.md#viewer-highlights) and [docs/fork-operations.md](docs/fork-operations.md#understanding-the-overview-numbers) for the fork's viewer behavior.
+
 ## 1. Visual Theme & Atmosphere
 
 Lamborghini's website is a cathedral of darkness — a digital stage where jet-black surfaces stretch infinitely and every element emerges from the void like a machine under a spotlight. The page is almost entirely black. Not dark gray, not near-black — true, uncompromising black (`#000000`) that saturates the viewport and refuses to yield. Into this abyss, white type and Lamborghini Gold (`#FFC000`) are deployed with surgical precision, creating a visual language that feels like walking through a nighttime motorsport event where every surface absorbs light except the things that matter.

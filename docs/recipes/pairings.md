@@ -1,12 +1,16 @@
 # Pairings
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Follow [docs/fork-install.md](../fork-install.md) to build the checkout, configure `~/.agentmemory/.env` and start the daemon with `node dist/cli.mjs --tools all`. Leaving the external backend switches unset restores upstream 0.9.40 file state. For OpenCode clients, that guide wires the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`, which is the entry used in the recipes below.
+
 Open-source projects shipping the rest of the AI coding agent context layer. agentmemory ships persistent session memory. The projects below ship code-graph indexing, multi-agent build pipelines with dashboards, and broader knowledge graphs across non-code assets. Stack them and your agent gets a fuller picture in fewer tool calls.
 
-## [codegraph](https://github.com/colbymchenry/codegraph) — pre-indexed code knowledge graph (MCP)
+## [codegraph](https://github.com/colbymchenry/codegraph): pre-indexed code knowledge graph (MCP)
 
 What it does: builds a SQLite-backed code knowledge graph (symbols, call edges, route handlers, full-text search) and exposes it through an MCP server with 8 tools (`codegraph_search`, `codegraph_context`, `codegraph_callers`, `codegraph_callees`, `codegraph_impact`, `codegraph_node`, `codegraph_status`, `codegraph_files`). File watcher keeps the index fresh. Their published benchmark (across VS Code, Django, Tokio, OkHttp, Gin, Alamofire, Excalidraw) shows agents finishing the same architecture question in **~35% less cost, ~70% fewer tool calls** when codegraph is wired in.
 
-Recipe with agentmemory — both as MCP servers on the same agent:
+Recipe with agentmemory, both as MCP servers on the same agent. Replace the absolute path with your checkout's `dist/standalone.mjs`:
 
 ```jsonc
 // ~/.claude.json or your agent's MCP config
@@ -19,8 +23,12 @@ Recipe with agentmemory — both as MCP servers on the same agent:
     },
     "agentmemory": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["@agentmemory/mcp"]
+      "command": "node",
+      "args": ["/absolute/path/to/agentmemory/dist/standalone.mjs"],
+      "env": {
+        "AGENTMEMORY_URL": "http://localhost:3111",
+        "AGENTMEMORY_SECRET": "{file:/path/to/your/secret/file}"
+      }
     }
   }
 }
@@ -37,38 +45,38 @@ Question routing that falls out:
 | "Why did we pick async-std?" | `memory_recall` |
 | "Fix the auth bug from the post-mortem" | `memory_smart_search` → post-mortem session, then `codegraph_node` → current `auth.rs` |
 
-## [Understand Anything](https://github.com/Lum1104/Understand-Anything) — multi-agent code-graph pipeline + dashboard
+## [Understand Anything](https://github.com/Lum1104/Understand-Anything): multi-agent code-graph pipeline + dashboard
 
 What it does: a Claude Code plugin (also installable on 13+ other agents) runs a multi-agent pipeline over a project and produces an interactive web dashboard at `understand-anything.com`. Architecture layers, business-flow domain view, guided tours, persona-adaptive UI, diff impact analysis, framework-aware routes across 14 frameworks. The graph commits to `.understand-anything/knowledge-graph.json` so teammates skip the pipeline.
 
 Slash commands:
-- `/understand` — build the graph (incremental on re-run)
-- `/understand-dashboard` — open the interactive web dashboard
-- `/understand-chat` — ask anything about the codebase
-- `/understand-diff` — analyze impact of current changes
-- `/understand-explain` — deep-dive a file or function
-- `/understand-onboard` — generate an onboarding guide
-- `/understand-domain` — extract business domains, flows, steps
-- `/understand-knowledge` — analyze an LLM wiki knowledge base
+- `/understand`: build the graph (incremental on re-run)
+- `/understand-dashboard`: open the interactive web dashboard
+- `/understand-chat`: ask anything about the codebase
+- `/understand-diff`: analyze impact of current changes
+- `/understand-explain`: deep-dive a file or function
+- `/understand-onboard`: generate an onboarding guide
+- `/understand-domain`: extract business domains, flows, steps
+- `/understand-knowledge`: analyze an LLM wiki knowledge base
 
 Recipe with agentmemory:
 
 ```bash
-# Day 1 — new team member joins
+# Day 1: new team member joins
 /understand                                     # builds the graph
 /understand-dashboard                           # opens the visual map
 /understand-onboard                             # generates onboarding guide
 
-# Week 2 — same engineer hits a bug
+# Week 2: same engineer hits a bug
 /understand-explain src/auth.rs                 # architecture context
 # agentmemory MCP surfaces the post-mortem and the past 3 fixes touching auth.rs
 ```
 
 The graph teaches you the codebase. agentmemory remembers what you and the agent already did inside it. The two planes don't overlap.
 
-## [Graphify](https://github.com/Graphify-Labs/graphify) — broader knowledge graph across code, docs, PDFs, images, videos
+## [Graphify](https://github.com/Graphify-Labs/graphify): broader knowledge graph across code, docs, PDFs, images, videos
 
-What it does: a single slash command (`/graphify .`) maps a whole project — application code, SQL schemas, R scripts, shell scripts, docs, PDFs, papers, images, videos — into one queryable knowledge graph. Output is three files: an interactive `graph.html`, a markdown `GRAPH_REPORT.md` with highlights and suggested questions, and the full `graph.json`. Also ships `graphify export callflow-html` for Mermaid call-flow architecture pages.
+What it does: a single slash command (`/graphify .`) maps a whole project (application code, SQL schemas, R scripts, shell scripts, docs, PDFs, papers, images, videos) into one queryable knowledge graph. Output is three files: an interactive `graph.html`, a markdown `GRAPH_REPORT.md` with highlights and suggested questions, and the full `graph.json`. Also ships `graphify export callflow-html` for Mermaid call-flow architecture pages.
 
 Runs as a skill on Claude Code, Codex, OpenCode, Cursor, Gemini CLI, Copilot CLI, VS Code Copilot Chat, Aider, OpenClaw, Factory Droid, Trae, Hermes, Kimi Code, Kiro, Pi, and Google Antigravity.
 
@@ -78,7 +86,7 @@ Recipe with agentmemory:
 /graphify .                                     # one graph: code + docs + PDFs + images
 ```
 
-This is the broadest sweep across artifacts that live alongside the code. agentmemory then captures everything the agent does while exploring that graph — the questions you asked, the conclusions, the decisions — so the next session opens with both the graph and the conversation history available.
+This is the broadest sweep across artifacts that live alongside the code. agentmemory then captures everything the agent does while exploring that graph (the questions you asked, the conclusions, the decisions) so the next session opens with both the graph and the conversation history available.
 
 Graphify also works the other way round. Its [session memory pairing guide](https://github.com/Graphify-Labs/graphify/blob/v8/docs/pairing-session-memory.md) covers running both MCP servers, the note `graphify query` adds when a question is about session history, and `GRAPHIFY_SESSION_WEIGHTS=1`, which ranks the report's god nodes higher when their files have history in agentmemory. graphify reads that history from `POST /agentmemory/file-context`, scoped to the same project name agentmemory's hooks record, and uses the `files` list in the response to show how many sessions worked on each file.
 
@@ -120,11 +128,11 @@ Four planes, four consumers, four update models. None of them try to do what the
 
 ## Suggested install order for a brand-new project
 
-1. **agentmemory** — observe and persist from day one, even before the codebase has structure. Run `npx -y @agentmemory/agentmemory@latest connect` and pick your agent.
-2. **codegraph** — once code lands, agent queries answer from the index instead of grepping. Run `npx @colbymchenry/codegraph`.
-3. **Understand Anything** *or* **Graphify** — when the codebase passes a few thousand LOC or starts shipping docs and PDFs alongside code, generate the graph for visual exploration and onboarding. Run `/plugin install understand-anything` or `uv tool install graphifyy && graphify install`.
+1. **agentmemory**: observe and persist from day one, even before the codebase has structure. Follow [fork-install.md](../fork-install.md) to start this fork's daemon with PostgreSQL, Qdrant, Neo4j and Tantivy, then wire your agent to `dist/standalone.mjs` (OpenCode also gets `plugin/opencode/agentmemory-capture.ts`). Upstream's `npx -y @agentmemory/agentmemory@latest connect` sets up the stock file state package instead.
+2. **codegraph**: once code lands, agent queries answer from the index instead of grepping. Run `npx @colbymchenry/codegraph`.
+3. **Understand Anything** *or* **Graphify**: when the codebase passes a few thousand LOC or starts shipping docs and PDFs alongside code, generate the graph for visual exploration and onboarding. Run `/plugin install understand-anything` or `uv tool install graphifyy && graphify install`.
 
-All four are local-first (no data leaves the machine for code-graph workloads). Stacking them costs nothing extra at the network boundary.
+All four are local-first: the fork's databases stay on localhost, and no data leaves the machine for code-graph workloads. Stacking them costs nothing extra at the network boundary. AgentMemory's optional LLM and embedding providers are configured separately in `~/.agentmemory/.env`.
 
 ## Cross-project benchmark idea
 

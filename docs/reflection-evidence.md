@@ -22,6 +22,8 @@ Insight results and their REST/MCP envelopes are checked against the 60 MiB tran
 
 These limits bound model input, newly accepted provenance and outgoing insight responses. They do not bound reflection's clustering work. Reflection reads semantic memories, lessons and crystals in pages, so a scope larger than the transport limit is still read. A scope whose read fails is treated as empty for that run. Other list and export endpoints retain their own contracts.
 
+With `AGENTMEMORY_METADATA_BACKEND=postgres`, those paged reads come from PostgreSQL rather than `state_store.db` and benefit from its keyset pagination. The evidence rules, size limits and packaged gate below are unchanged; with the external backends unset, the file-backed behavior described above applies.
+
 ## Test the packaged runtime
 
 ```sh

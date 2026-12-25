@@ -4,6 +4,18 @@ All notable changes to agentmemory will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Entries below `[0.9.40-fork]` are archived upstream release history for stock AgentMemory, which defaults to file state. They do not describe this fork's external backend setup.
+
+## [0.9.40-fork] - 2026-12-26
+
+### Added and changed in this fork
+
+- Opt in external backends wire PostgreSQL for KV and sessions, Qdrant for 3072 dim vectors, Neo4j for graph nodes and edges, and Tantivy for lexical search, with filesystem blobs. Leaving the switches unset keeps upstream file state behavior. All services bind to localhost, optionally behind a key based SSH tunnel and an encrypted disk, with secrets in a 600 env file. See [docs/fork-install.md](docs/fork-install.md) and [docs/fork-operations.md](docs/fork-operations.md).
+- Custom providers: `AGENTMEMORY_LLM_PROVIDER=opencode-go` with Gemini fallback, Gemini 3072 dim embeddings to match Qdrant, `AGENTMEMORY_QUERY_EMBEDDING_CACHE=true`, tuned BM25 and vector weights, and bounded auto compression concurrency.
+- Viewer changes: five Overview cards (Memories, Observations, Sessions, Context saved, Cost saved), an All Time activity chart from `GET /agentmemory/activity-series`, context and cost estimates from `GET /agentmemory/context-estimate`, and viewer port 4113.
+- Context saved uses `rawTokens` measured from raw payloads at capture time, with stored JSON size as fallback for older records.
+- Graph migration progress UI polls `/agentmemory/graph/index` and shows stage, progress bar, counts and ETA, backed by `Neo4jGraphKVBackend.scanPage` and a short TTL graph generation cache for external backends.
+
 ## [Unreleased]
 
 ## [0.9.40] — 2026-12-23

@@ -2,6 +2,24 @@
 
 AgentMemory stores sessions, observations, memories and related records in a file-backed key-value store by default. Redis is an optional backend. `agentmemory status` and the viewer's Health page report the active backend and whether it responds, without exposing its connection URL.
 
+## Fork external backends
+
+This fork adds opt-in external backends. Leave all five switches unset to get the upstream 0.9.40 file state behavior described in the rest of this page.
+
+| Setting | Value | Role |
+| --- | --- | --- |
+| `AGENTMEMORY_METADATA_BACKEND` | `postgres` | Sessions, observations, memories and related metadata |
+| `AGENTMEMORY_GRAPH_BACKEND` | `neo4j` | Graph nodes, edges and graph history |
+| `AGENTMEMORY_LEXICAL_BACKEND` | `tantivy` | Durable lexical search index |
+| `AGENTMEMORY_VECTOR_BACKEND` | `qdrant` | Durable vectors |
+| `AGENTMEMORY_BLOB_BACKEND` | `filesystem` | Blobs on disk |
+
+`GRAPH_EXTRACTION_ENABLED=true` enables graph extraction into Neo4j. `AGENTMEMORY_STATE_BACKEND` still selects the pinned engine's base state worker (`file` or `redis`); the five switches above route data through the external backends.
+
+When Qdrant is active, durable vectors live in the Qdrant collection, so the worker disables the upstream `IndexPersistence` in-memory vector checkpoint by passing `null` for the vector index. Checkpoint saves, pending-log replay and the vector backfill opt-in described under [source and vector recovery](source-and-vector-recovery.md) do not run on that path. When Tantivy is active, it manages its own durable lexical coverage, so the status reporter skips the upstream unindexed-observation scan against the empty in-memory index. `status.index` reports the Tantivy document count and Qdrant vector count rather than in-memory index sizes.
+
+With `AGENTMEMORY_GRAPH_BACKEND=neo4j`, `Neo4jGraphKVBackend.scanPage` pages key listings over graph nodes, edges and history keys in batches of 1,000, which the graph index migration uses for discovery. PostgreSQL metadata also provides `scanPage`. Back up every active external store; see the [operations guide](../fork-operations.md#backups). The file storage, Git snapshot, workspace recovery, Redis and backend migration sections below describe the upstream file or Redis state path.
+
 ## File storage
 
 The default store holds records in memory and periodically writes them to `state_store.db` under the selected data directory. CLI and Docker deployments use a two-second save interval. `AGENTMEMORY_STATE_SAVE_INTERVAL_MS` changes that interval, from 100 to 3,600,000 milliseconds.
@@ -31,7 +49,7 @@ Run `node --import tsx eval/runner/workspace-durability.ts` after building to me
 
 ### Checking the managed store
 
-For a managed engine, `agentmemory status` prints `State store: <path>` for a configured file store (or `State store: redis` for Redis), prints `State store: unverified (...)` without failing if the Worker Compose file cannot be read, and logs an error and exits 1 when the Compose config is not persistent (an adapter other than `redis` or file-backed `kv`, a missing or relative `file_path`, or no store file on disk after the worker runs past the flush window). When the managed server's health endpoint answers, `agentmemory doctor` runs the same check and reports a non-persistent store as `state-store-not-persistent`; if the health endpoint does not answer, `doctor` skips the Compose file inspection and leaves the check unverified.
+For a managed engine, `agentmemory status` prints `State store: <path>` for a configured file store (or `State store: redis` for Redis), prints `State store: unverified (...)` without failing if the Worker Compose file cannot be read, and logs an error and exits 1 when the Compose config is not persistent (an adapter other than `redis` or file-backed `kv`, a missing or relative `file_path`, or no store file on disk after the worker runs past the flush window). When the managed server's health endpoint answers, `agentmemory doctor` runs the same check and reports a non-persistent store as `state-store-not-persistent`; if the health endpoint does not answer, `doctor` skips the Compose file inspection and leaves the check unverified. This check covers the engine's base file or Redis adapter only, not the fork's external stores; check PostgreSQL, Qdrant, Neo4j and Tantivy separately as described in the [operations guide](../fork-operations.md#health-and-status).
 
 ## Redis
 
@@ -56,9 +74,9 @@ Viewer updates use the AgentMemory SSE endpoint. They do not use Redis pub/sub. 
 
 ## Moving between backends
 
-Changing `AGENTMEMORY_STATE_BACKEND` selects the target backend's existing data. It does not copy or delete the old backend. A new target starts empty.
+Changing `AGENTMEMORY_STATE_BACKEND` selects the target backend's existing data. It does not copy or delete the old backend. A new target starts empty. The same rule applies to the fork's external backend switches: changing a switch points at that backend's own data.
 
-Pause capture and other writes during migration. Keep a backup of the original backend until you have checked the destination. Export/import transfers the supported memory and session collections; it is not a replacement for a full backup of credentials and operational state.
+Pause capture and other writes during migration. Keep a backup of the original backend until you have checked the destination. Export/import transfers the supported memory and session collections; it is not a replacement for a full backup of credentials, operational state or the external indexes. For a fork installation using PostgreSQL, Qdrant, Neo4j and Tantivy, back up each active store separately as described in the [operations guide](../fork-operations.md#backups).
 
 Run the following commands in a new private directory. They require `curl` and `jq` and work in bash or zsh. They use the local daemon on port 3111 and read its generated secret from `~/.agentmemory/secret`. If you configured an explicit secret, set `AGENTMEMORY_SECRET` in the shell to the same value. Do not enable shell tracing while running them.
 

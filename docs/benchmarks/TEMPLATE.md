@@ -1,5 +1,7 @@
 # <date> · <workload and metric>
 
+For this fork's current preliminary benchmark numbers, see [README.md](../../README.md).
+
 Report what was measured, the result with its denominator, and the most important limitation. Identify any settings chosen after looking at the evaluation questions.
 
 ## Run record
@@ -9,7 +11,7 @@ Report what was measured, the result with its denominator, and the most importan
 | Code | Commit, working tree state, runner and adapter |
 | Environment | OS, hardware, Node, engine, Python and dependency versions as applicable |
 | Input | Dataset, pinned revision, SHA256, split, selection rule, sample size and exclusions |
-| Storage | Session or passage boundaries, ingestion method, scope, persistent state and restart policy |
+| Storage | Session or passage boundaries, ingestion method, scope, persistent state and restart policy. Include backend switches and migration state when running this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. |
 | Retrieval | Ranking, embedding model and revision, reranking, distinct result unit and cutoff |
 | Context | Tokenizer, budget, truncation and ordering |
 | Generation | Real or simulated reader, note model, judge, prompt versions, retries and token caps |

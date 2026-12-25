@@ -1,8 +1,12 @@
 # Official MCP Registry submission
 
+## This fork's setup
+
+This page documents the upstream MCP Registry submission for `@agentmemory/mcp`. For this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup, follow [docs/fork-install.md](fork-install.md) to start the daemon; leaving the external backend switches unset restores upstream 0.9.40 file state. The fork bundles its own stdio MCP at `dist/standalone.mjs` and, for OpenCode, the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts`. The registry shim can talk to this fork's daemon when you set `AGENTMEMORY_URL` and `AGENTMEMORY_SECRET`, but installing `@agentmemory/mcp` alone does not start the fork's databases.
+
 The [MCP Registry](https://modelcontextprotocol.io/registry/quickstart) entry
 `io.github.rohitg00/agentmemory` installs `@agentmemory/mcp` over stdio. Start
-[the persistent service](../README.md#mcp-server) first. The entry suggests
+[the persistent service](fork-install.md) first. The entry suggests
 `AGENTMEMORY_FORCE_PROXY=true` so two clients can use the same daemon without
 silently saving to separate stores. Use HTTPS for a remote daemon and supply
 its secret through the client's credential store.

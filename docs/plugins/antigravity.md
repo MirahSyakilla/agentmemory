@@ -1,5 +1,11 @@
 # Agent Memory for Antigravity
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Use the [installation guide](../fork-install.md) to build and start the daemon with those backends; leaving the external backend switches unset restores upstream 0.9.40 file state. The example `.env` in that guide sets the REST API on 3111 and the viewer on 4113.
+
+For OpenCode clients, the same guide wires the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`. The Antigravity connector steps below still apply to a running daemon.
+
 Start the Agent Memory daemon, then configure the surface you use:
 
 ```sh
@@ -22,8 +28,9 @@ bundles are preserved. Custom values on the agentmemory entry must be reapplied.
 
 Launch the host with `AGENTMEMORY_URL` for a custom daemon endpoint and
 `AGENTMEMORY_SECRET` when remote authentication requires it. The generated entry
-inherits the process environment. Local clients also read the daemon-generated
-credential. Do not paste secrets into committed configuration.
+inherits the process environment. Local clients also read the credential from
+`~/.agentmemory/.env` or the daemon-generated file. Do not paste secrets into
+committed configuration.
 
 ## Verify a save and recall
 

@@ -1,19 +1,25 @@
 # GitHub Copilot setup and capture
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Follow [docs/fork-install.md](../fork-install.md) to install the databases, write `~/.agentmemory/.env` and start the worker with `node dist/cli.mjs --tools all`. Leaving the external backend switches unset restores upstream 0.9.40 file state. For OpenCode clients, that guide wires the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`.
+
 MCP exposes memory tools. Automatic observation capture requires hooks as well. A working tool list alone does not prove that Copilot activity is being saved.
 
 ## Start the persistent service
 
-Install Agent Memory and run its setup in a separate terminal:
+From a built checkout of this fork, start the worker in a separate terminal as described in [fork-install.md](../fork-install.md):
 
 ```sh
-npm install -g @agentmemory/agentmemory@latest
-agentmemory
+npm ci
+npm run build
+set -a; source ~/.agentmemory/.env; set +a
+setsid nohup node dist/cli.mjs --tools all > agentmemory.log 2>&1 < /dev/null &
 ```
 
-Then check `agentmemory status`. The API normally listens on port 3111; the viewer uses port 3113. A missing LLM provider disables optional compression and summarization. Capture, explicit saves, and keyword recall still work without a provider key. A Copilot subscription does not configure an Agent Memory LLM provider.
+Upstream's `npm install -g @agentmemory/agentmemory@latest` and `agentmemory` commands install and start the stock file state package, so they do not enable this fork's databases. Then check health on port 3111. The viewer uses port 4113 in this fork's example `.env` (upstream defaults to 3113). A missing LLM provider disables optional compression and summarization. Capture, explicit saves, and keyword recall still work without a provider key. A Copilot subscription does not configure an Agent Memory LLM provider.
 
-To test the current source, follow the [source setup](../../README.md#from-source) and use `node dist/cli.mjs` for the daemon and connector. The npm release can lag the checkout.
+The connector commands below also run from the checkout with `node dist/cli.mjs` in place of `agentmemory`.
 
 ## Copilot CLI
 
@@ -96,8 +102,8 @@ Keep machine-specific absolute paths local, or adjust them for each machine. The
 
 1. Ask Copilot to save a unique synthetic fact with `memory_save`, then recall it with `memory_smart_search` in a new session.
 2. Ask Copilot to read a small project file. Check `memory_sessions` for that session and a nonzero observation count. MCP-only setups need explicit saves; they do not automatically capture reads.
-3. Run `agentmemory capture --json` to inspect offline spool records and failed capture delivery. `agentmemory capture --drain` requests recovery once the service is running.
-4. If the MCP log says `falling back to local InMemoryKV`, check the daemon URL and reachability. Fallback saves go to the shim's separate local store, not the daemon. Set `AGENTMEMORY_FORCE_PROXY=1` in the MCP host environment if it should fail instead of falling back.
+3. Run `node dist/cli.mjs capture --json` to inspect offline spool records and failed capture delivery. `node dist/cli.mjs capture --drain` requests recovery once the service is running.
+4. If the MCP log says `falling back to local InMemoryKV`, check the daemon URL and reachability. Fallback saves go to the shim's separate in-memory store, not to the daemon's PostgreSQL, Qdrant, Neo4j and Tantivy backends. Set `AGENTMEMORY_FORCE_PROXY=1` in the MCP host environment if it should fail instead of falling back.
 
 References: [Copilot plugin configuration](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference), [Copilot hook payloads](https://docs.github.com/en/copilot/reference/hooks-reference), [VS Code local hooks](https://code.visualstudio.com/docs/agents/reference/hooks-reference), [VS Code hook configuration](https://code.visualstudio.com/docs/agent-customization/hooks).
 

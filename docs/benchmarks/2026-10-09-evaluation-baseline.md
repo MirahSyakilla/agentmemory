@@ -1,5 +1,11 @@
 # Local evaluation baseline, 9 October 2026
 
+## Archived upstream results (stock file state)
+
+This report covers an upstream AgentMemory development checkout on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current preliminary numbers, see [README.md](../../README.md).
+
+---
+
 A prefix-scoring bug was fixed using two independent synthetic regressions. On the same cleaned LongMemEval S input, strict evidence retrieval improved from **309/470 (65.74%) to 398/470 (84.68%)**. Grep retrieved all required evidence for **339/470 (72.13%)**.
 
 These are development retrieval results. They do not establish superiority over Mem0, Supermemory, gbrain, or another memory product. No competitor backend, LLM reader, or judge ran. The public data was inspected during diagnosis and is not held-out validation for this fix.

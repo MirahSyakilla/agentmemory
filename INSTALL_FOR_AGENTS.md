@@ -2,26 +2,32 @@
 
 Use this runbook for a local AgentMemory server. Before changing files, identify the target host and check whether the user already runs a server. Preserve existing configuration, data and unrelated MCP entries. For an existing deployment, skip installation and verify the intended endpoint. Redact credentials and private content from commands and output you report.
 
+**Using this fork?** Follow [docs/fork-install.md](docs/fork-install.md) as the setup guide. It builds from this checkout, binds every service to localhost, keeps secrets in a 600 env file selected by `AGENTMEMORY_ENV_FILE`, and enables the external PostgreSQL, Qdrant, Neo4j and Tantivy backends as opt in switches. This fork's ports are 3111 (REST), 4113 (viewer) and 49134 (engine). The upstream `npx -y @agentmemory/agentmemory@latest` commands below remain valid for stock 0.9.40, but they do not include this fork's backend wiring, custom providers or viewer changes. See [docs/fork-operations.md](docs/fork-operations.md) for backups, graph index migration and troubleshooting.
+
 **Using a team or cloud workspace?** Skip personal setup. Follow [workspace provisioning](docs/workspaces.md) and [the workspace skill](plugin/skills/agentmemory-workspaces/SKILL.md). Use a separate bearer token for each client and a stable `project`. Omit `team` for private records. Verify `workspace_search` on an authorized project. Avoid copying a personal daemon secret into a bot or starting a fallback store. If your server or shim predates workspace support, upgrade both to the same release.
 
 ## What you are installing
 
-agentmemory is a local memory server for coding agents. Its CLI starts an iii Worker Compose runtime using the pinned iii 0.25.1 engine and registry workers `state@0.22.22` and `http@0.22.8`. The default listeners are REST/MCP HTTP on port 3111, the viewer on 3113, and the internal engine WebSocket on 49134. The viewer receives live updates as SSE through `GET /agentmemory/viewer/events` on the REST port.
+agentmemory is a local memory server for coding agents. Its CLI starts an iii Worker Compose runtime using the pinned iii 0.25.1 engine and registry workers `state@0.22.22` and `http@0.22.8`. The default listeners are REST/MCP HTTP on port 3111, the viewer on 3113, and the internal engine WebSocket on 49134. In this fork's `docs/fork-install.md` setup the viewer runs on 4113 instead of 3113, while REST stays on 3111 and the engine on 49134. The viewer receives live updates as SSE through `GET /agentmemory/viewer/events` on the REST port.
 
 The CLI downloads the pinned engine into `~/.agentmemory/bin`. On native Windows it downloads and extracts the pinned ZIP; WSL2 follows the Linux path. Persistent state defaults to `~/Library/Application Support/agentmemory` on macOS, `$XDG_DATA_HOME/agentmemory` or `~/.local/share/agentmemory` on Linux, and `%APPDATA%\agentmemory` on Windows. Override the directory with `--data-dir <path>` or `AGENTMEMORY_DATA_DIR`, and reuse the same override on every restart. `AGENTMEMORY_ENV_FILE` selects a non-default env file. Instance 0 reuses an existing `./data/state_store.db` only while the platform directory holds no sessions or memories; once it does, the platform directory is used and the CLI warns at startup. `--instance N` creates an isolated directory and port set for another runtime.
 
 Default keyless mode needs no API key or cloud account and disables vector embeddings. `memory_recall` (`mem::search`) and `memory_smart_search` use BM25 and can also fuse structural matches from an existing graph index. Semantic vector recall is an explicit opt-in: set `EMBEDDING_PROVIDER=local` for on-device `Xenova/all-MiniLM-L6-v2`, or configure a supported remote embedding provider. Local inference is free, but the first embedding request downloads the model and therefore needs network access and extra startup time. An LLM provider is separate; LLM-written observation compression requires both a provider and `AGENTMEMORY_AUTO_COMPRESS=true`.
+
+In this fork those defaults apply only when the external backend switches are unset. `docs/fork-install.md` opts into `AGENTMEMORY_METADATA_BACKEND=postgres`, `AGENTMEMORY_GRAPH_BACKEND=neo4j`, `AGENTMEMORY_LEXICAL_BACKEND=tantivy`, `AGENTMEMORY_VECTOR_BACKEND=qdrant`, `AGENTMEMORY_BLOB_BACKEND=filesystem` and `GRAPH_EXTRACTION_ENABLED=true`, with `AGENTMEMORY_DATA_DIR` and `AGENTMEMORY_ENV_FILE` pointing at a 600 env file. It configures `AGENTMEMORY_LLM_PROVIDER=opencode-go` with `FALLBACK_PROVIDERS=gemini` and `EMBEDDING_PROVIDER=gemini` at 3072 dimensions to match the Qdrant collection, plus `AGENTMEMORY_QUERY_EMBEDDING_CACHE=true`. Any other LLM or embedding provider is fine as long as the Qdrant dimensions match the embedding output.
 
 ## Prerequisites
 
 - Node.js >= 20 with npm and npx. Check with `node -v`, `npm -v`, and `npx -v`.
 - macOS/Linux automatic iii installation also requires `curl`, a POSIX `sh`, and `tar`. Check with `command -v curl sh tar`. Minimal images such as `node:20-slim` may not include them.
 - Windows: WSL2 follows the Linux path. Native Windows installs the pinned iii-engine v0.25.1 ZIP automatically. Check the connector summary for manual setup or skipped steps. WSL `connect` applies only to agents installed in that same WSL environment.
-- Default ports 3111 (REST), 3113 (viewer), and 49134 (engine) must be free. Viewer events are carried over REST.
+- Default ports 3111 (REST), 3113 (viewer upstream, 4113 in this fork), and 49134 (engine) must be free. Viewer events are carried over REST.
 
 ## Running non-interactively
 
-Use `npx -y @agentmemory/agentmemory@latest` as the canonical command. `-y` accepts npx's package prompt and `@latest` avoids running a stale cached release. Several agentmemory onboarding choices can still prompt on a TTY; set `CI=1` for unattended runs or use non-TTY stdin. Re-run onboarding any time with `npx -y @agentmemory/agentmemory@latest --reset`.
+Use `npx -y @agentmemory/agentmemory@latest` as the canonical upstream command. `-y` accepts npx's package prompt and `@latest` avoids running a stale cached release. Several agentmemory onboarding choices can still prompt on a TTY; set `CI=1` for unattended runs or use non-TTY stdin. Re-run onboarding any time with `npx -y @agentmemory/agentmemory@latest --reset`.
+
+For this fork, use the local checkout instead: run `npm ci` and `npm run build`, then start `node dist/cli.mjs --tools all` detached with the 600 env file sourced, as in [docs/fork-install.md](docs/fork-install.md). The npx commands in this runbook install stock 0.9.40 from npm and do not carry the fork's external backend wiring.
 
 ## 1. Verify the runtime prerequisites
 
@@ -49,7 +55,7 @@ Expect: exactly `0.25.1`. Verify the archive against its matching SHA-256 asset 
 
 ## 2. Start the server
 
-Check `npx -y @agentmemory/agentmemory@latest status` first. If the intended instance is healthy, continue to step 3. Otherwise, use a dedicated terminal for startup. The CLI can download the pinned engine into its private bin directory.
+Check `npx -y @agentmemory/agentmemory@latest status` first. If the intended instance is healthy, continue to step 3. Otherwise, use a dedicated terminal for startup. The CLI can download the pinned engine into its private bin directory. For this fork, follow the database and env setup in `docs/fork-install.md` and launch `node dist/cli.mjs --tools all` detached; `dist/cli.mjs` starts the workers and exits 0, so do not run it as a normal foreground service under a process supervisor.
 
 ```bash
 npx -y @agentmemory/agentmemory@latest
@@ -70,7 +76,7 @@ Expect: iii 0.25.1 starts, the agentmemory worker registers with iii, and the re
 | Port | Owner | Validation |
 |---|---|---|
 | 3111 | registry `http` worker | `/agentmemory/livez` returns 200; viewer SSE is at `/agentmemory/viewer/events` |
-| 3113 | agentmemory viewer | opening the URL returns the viewer |
+| 3113 (4113 in this fork) | agentmemory viewer | opening the URL returns the viewer |
 | 49134 | iii engine | internal worker WebSocket; worker registration succeeds |
 
 From a second terminal, run:
@@ -80,6 +86,8 @@ curl -fsS http://localhost:3111/agentmemory/livez
 curl -fsS -o /dev/null http://localhost:3113/
 npx -y @agentmemory/agentmemory@latest status
 ```
+
+In this fork, open `http://localhost:4113/` for the viewer and poll `/agentmemory/health` with the bearer secret from the 600 env file. On a large migrated corpus allow up to `AGENTMEMORY_READY_TIMEOUT_MS=900000` for readiness, and see `docs/fork-operations.md` if health reports a missing vector checkpoint or lexical index scan.
 
 The public liveness probe should return `status: "ok"`. It only verifies that the server responds. The viewer should load, and `status` should report the active providers, storage and ports. The authenticated status response includes `service.enginePinnedVersion`. For a custom instance use the corresponding ports and instance flags in every step.
 
@@ -94,6 +102,8 @@ curl -fsS -H "Authorization: Bearer ${AGENTMEMORY_SECRET:?missing server secret}
 ```
 
 Native PowerShell users can use `Invoke-RestMethod` with an Authorization header. A 401 means the credential is missing or incorrect. A 503 can indicate a critical health condition. Resolve either before writing sample data.
+
+In this fork, `AGENTMEMORY_SECRET` and the database and provider credentials live in the 600 env file named by `AGENTMEMORY_ENV_FILE`, created as described in `docs/fork-install.md`. Read the secret from that file instead of `~/.agentmemory/secret` when using the fork setup, and never paste bearer values into shared logs or reports.
 
 ## 4. Try sample data in a test store
 
@@ -111,7 +121,7 @@ To opt into on-device semantic recall, add this line to `~/.agentmemory/.env`, r
 EMBEDDING_PROVIDER=local
 ```
 
-The first embedding request downloads `Xenova/all-MiniLM-L6-v2`; wait for that download to finish. Afterward, inference runs locally and the semantic query should find the N+1 memory. Open `http://localhost:3113` to watch the memory build live.
+The first embedding request downloads `Xenova/all-MiniLM-L6-v2`; wait for that download to finish. Afterward, inference runs locally and the semantic query should find the N+1 memory. Open `http://localhost:3113` (`http://localhost:4113` in this fork) to watch the memory build live.
 
 ## 5. Connect the requested host
 
@@ -227,8 +237,9 @@ For the requested checkpoint, run `npx -y @agentmemory/agentmemory@latest import
 - `command not found: agentmemory`: the optional global bin is not on `PATH`. Use `npx -y @agentmemory/agentmemory@latest`.
 - Automatic iii install fails on macOS/Linux: verify `command -v curl sh tar`; install the missing prerequisite, then retry.
 - Stale npx version: include both `-y` and `@latest` as shown throughout this runbook.
-- Port already in use: another process holds 3111 (REST), 3113 (viewer), or 49134 (engine). Identify the owner. Reuse the intended server or start a separate `--instance`. Leave unrelated services running.
-- Custom REST port: `--port <N>` derives the viewer port as `N+2` and the iii worker WebSocket as `N+46023` unless `III_VIEWER_PORT`, `III_ENGINE_PORT`, or `III_ENGINE_URL` explicitly overrides the corresponding value. `--instance N` selects an isolated runtime and data directory.
+- Port already in use: another process holds 3111 (REST), 3113 (viewer upstream, 4113 in this fork), or 49134 (engine). Identify the owner. Reuse the intended server or start a separate `--instance`. Leave unrelated services running.
+- Custom REST port: `--port <N>` derives the viewer port as `N+2` and the iii worker WebSocket as `N+46023` unless `III_VIEWER_PORT`, `III_ENGINE_PORT`, or `III_ENGINE_URL` explicitly overrides the corresponding value. `--instance N` selects an isolated runtime and data directory. In this fork, `III_VIEWER_PORT=4113` is set explicitly in the 600 env file from `docs/fork-install.md`.
+- Fork external backend failures: if health reports "Persisted vector checkpoint is unavailable" or stored observations missing from the search index, check `AGENTMEMORY_VECTOR_BACKEND=qdrant` and `AGENTMEMORY_LEXICAL_BACKEND=tantivy` in the env file and use this fork's worker build. If the Graph tab reports an unavailable index, run the migration in `docs/fork-operations.md` with `GRAPH_EXTRACTION_ENABLED=true`.
 - Server starts but `livez` never returns 200: re-run with `npx -y @agentmemory/agentmemory@latest --verbose` to see engine stderr.
 - `The engine process started but the REST API never responded.`: inspect the REST, viewer, and engine ports, confirm the pinned iii process stayed alive, and use `--verbose` for captured engine stderr.
 - Engine version conflict / another iii engine already running: if an unmanaged engine is already listening on the engine port, agentmemory will not adopt it. Stop that engine or choose another `--instance` or `--port`. The CLI keeps its private pinned binary separate from a user-managed `iii` on `PATH`.

@@ -1,5 +1,11 @@
 # Native integration tests
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Follow [docs/fork-install.md](fork-install.md) for the database compose file, `~/.agentmemory/.env` and the worker startup (`node dist/cli.mjs --tools all`); leaving the external backend switches unset restores upstream 0.9.40 file state. For OpenCode clients, that guide wires the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`.
+
+The gates below package the release candidate into npm tarballs and exercise upstream connector surfaces with temporary file-backed stores. They still apply to this codebase, but they do not test the fork's external backends. Run `npm run build` and `npm test` against the databases from [fork-install.md](fork-install.md) as well, and keep any local daemon on port 3111 paused while `npm test` runs.
+
 Build and install the candidate from the repository root after [installing dependencies](../CONTRIBUTING.md#before-you-open-a-pr). Use fresh output directories and isolated host installations. Keep personal daemons and profiles out of the fixtures. Only the optional [live conversations](#live-model-conversations) require an external model account.
 
 ```bash

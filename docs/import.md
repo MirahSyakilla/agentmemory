@@ -94,7 +94,7 @@ agentmemory import agentmemory backup.json --project shop --dry-run
 
 The reader skips recognized private, archived, superseded, expired and time-limited records. It discards provider IDs, permissions, embeddings, external project names and arbitrary metadata. If the format is unfamiliar, copy the decisions you approve into a one-column CSV headed `memory`.
 
-For a full backup migration, follow [Moving between backends](reliability/state-storage.md#moving-between-backends). The file command creates new memories with fresh timestamps and import provenance. The restore API preserves the original records and relationships.
+For a full backup migration, follow [Moving between backends](reliability/state-storage.md#moving-between-backends), including its [fork external backends](reliability/state-storage.md#fork-external-backends) note. The file command creates new memories with fresh timestamps and import provenance. The restore API preserves the original records and relationships.
 
 ### Conversation files
 
@@ -134,3 +134,9 @@ Conversation readers select user text and exclude recognized assistant messages,
 - **Destination.** Use a trusted loopback server. Docker Compose publishes REST at `http://127.0.0.1:3111` by default. Use `--port N` or `--instance N` consistently with `status`. See [local credentials](../integrations/entire/#preview-and-import) if switching from a remote profile.
 - **Indexing.** A configured cloud embedding provider can receive filtered text. `--require-on-device` requires keyword search or local embeddings during this import. It requires a supporting server. Later server configuration changes can affect future indexing.
 - **Retries.** The CLI sends up to 50 memories per request. A timeout can leave a partial import. Check **Memories** and retry the same input and project. Already saved IDs are skipped. A retry does not rebuild a missing search index.
+
+## Fork backend notes
+
+When this fork's external backends are enabled, imported memories and observations are stored in PostgreSQL (`AGENTMEMORY_METADATA_BACKEND=postgres`), lexical entries in Tantivy (`AGENTMEMORY_LEXICAL_BACKEND=tantivy`) and vectors in Qdrant (`AGENTMEMORY_VECTOR_BACKEND=qdrant`). `agentmemory status` and `/agentmemory/status` report the Tantivy document count and Qdrant vector count in `index` instead of in-memory index sizes. With `AGENTMEMORY_VECTOR_BACKEND=qdrant`, Qdrant holds durable vectors so the upstream in-memory vector checkpoint and backfill opt-in do not apply.
+
+Import does not copy or back up the external databases. For a full backend migration, pause writes and back up PostgreSQL, Qdrant, Neo4j, Tantivy and blobs as described in [fork-operations.md](fork-operations.md#backups).

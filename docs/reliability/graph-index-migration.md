@@ -2,6 +2,12 @@
 
 Graph retrieval uses generation-scoped indexes maintained with canonical graph writes. Graph search and graph-index status do not list legacy node, edge or history scopes. Startup lists them only to rebuild an index in an older layout; see [Index size and memory use](#index-size-and-memory-use). Any uninitialized store without an index, including a fresh installation, reports `needs-migration`; keyword search, vector search and capture remain available. Missing metadata cannot prove a store is empty without a scan, so the initialization command below is explicit for both fresh and existing stores.
 
+## Fork graph backend and viewer migration
+
+With `AGENTMEMORY_GRAPH_BACKEND=neo4j`, graph nodes, edges and history live in Neo4j, and `Neo4jGraphKVBackend.scanPage` pages key discovery over those scopes in batches of 1,000. PostgreSQL metadata (`AGENTMEMORY_METADATA_BACKEND=postgres`) also provides `scanPage`. The complete-scope listings described below apply to the upstream file-backed state worker; explicit consent and a maintenance window still apply on every backend.
+
+The authenticated REST equivalents are `GET /agentmemory/graph/index`, `POST /agentmemory/graph/index/migrate` with `{"allowLegacyScan": true}`, and `POST /agentmemory/graph/index/resume` with the same body to resume an interrupted discovery. These match `agentmemory graph-index status`, `migrate --allow-legacy-scan` and `resume`. While migration runs, the viewer polls `/agentmemory/graph/index` every 10 seconds and shows the stage, a progress bar, processed versus total records, node and edge counts and an ETA. Once `ready` is true, check `GET /agentmemory/graph/stats`. See [fork-operations.md](../fork-operations.md#graph-index-migration) for the operator workflow.
+
 Inspect the selected server without starting it or modifying graph data:
 
 ```sh
@@ -14,7 +20,7 @@ To build indexes for existing graph data, schedule a maintenance window and expl
 agentmemory graph-index migrate --allow-legacy-scan --json
 ```
 
-**Initial discovery is not bounded.** The pinned engine cannot paginate its state listings. Migration reads each complete legacy node, edge and history scope once, including full record values. Large stores can consume substantial memory and delay other requests during those reads. An HTTP timeout does not cancel an engine allocation already in progress. No ordinary search or status request authorizes this scan. Startup runs it in one case: when an index that was already built uses an older layout, startup rebuilds it in the current layout, and that rebuild discovers the graph IDs this way. If that discovery is interrupted, the next start runs it again from the beginning.
+**Initial discovery on the file-backed state worker is not bounded.** The pinned engine cannot paginate its file state listings, so migration reads each complete legacy node, edge and history scope once, including full record values. With `AGENTMEMORY_GRAPH_BACKEND=neo4j` or `AGENTMEMORY_METADATA_BACKEND=postgres`, `scanPage` pages key listings in batches of 1,000 instead of listing whole scopes in one request, while the build still rereads each canonical record. Large stores can consume substantial memory and delay other requests during discovery. An HTTP timeout does not cancel an engine allocation already in progress. No ordinary search or status request authorizes this scan. Startup runs it in one case: when an index that was already built uses an older layout, startup rebuilds it in the current layout, and that rebuild discovers the graph IDs this way. If that discovery is interrupted, the next start runs it again from the beginning.
 
 The command returns a job ID after saving its intent. It runs in the background in an isolated index build within the current graph generation; canonical records are preserved. Capture, imports, mesh updates, temporal changes and snapshot restores maintain that build while migration runs. Status reports discovered and processed totals, readiness and partial coverage.
 
@@ -34,7 +40,7 @@ agentmemory graph-index resume --allow-legacy-scan --json
 
 A sealed build with a missing control cannot resume; it requires a new explicit migration so orphaned journals are never reused. A corrupt derived index control can be replaced by a new explicit `migrate --allow-legacy-scan` build. Storage failures do not authorize replacement. Missing or corrupt manifest pages stop the build before publication. Restore the saved manifest before resuming. A paused index caused by an unsupported canonical ID requires repairing the source record and starting `migrate --allow-legacy-scan` again. Graph reset or replacement supersedes an older migration; its late writes stay in the old generation. Reset deliberately clears the logical graph and is not a migration shortcut.
 
-Progress and recovery journals use the configured state backend. An acknowledged state write is not a filesystem flush guarantee: the engine's persistence window still applies. Crash recovery tests wait for the sealed manifest to reach disk before terminating the worker and engine. They do not establish power-loss atomicity across separate state scopes.
+Progress and recovery journals use the configured state backend. On the file-backed state worker, an acknowledged state write is not a filesystem flush guarantee: the engine's persistence window still applies, and crash recovery tests wait for the sealed manifest to reach disk before terminating the worker and engine. They do not establish power-loss atomicity across separate state scopes. With PostgreSQL or Neo4j active, durability follows that database's own persistence configuration.
 
 Oversized source fields remain in canonical storage. Bounded projections record partial coverage when they cannot represent a field fully, and status exposes the affected record count. A ready index with partial coverage does not claim every graph fact is searchable. Search budgets and pagination can also truncate a request; callers should check its graph diagnostics.
 
@@ -60,6 +66,8 @@ Indexes built by 0.9.34 or later store their data in 64 shard scopes named `mem:
 
 AgentMemory moves an older index to the current layout by itself; see the next section. When its cleanup completes, the upgrade empties the single data scope, so its file shrinks to a few bytes at the next save. If `graph-index status` reports a scope it could not list, leftovers stay in that file. An older AgentMemory release rejects a shard-layout index and asks for a new migration.
 
+The 1 GiB save limit, the `graph-index-scope-limit` warning and the `singleScopeBytes` file-size reading require the file backend and a readable data directory. They do not apply to PostgreSQL or Neo4j external backends.
+
 ## Index size and memory use
 
 The file-backed state worker keeps every scope in memory as parsed data, so the index costs memory as well as disk. One report measured about 2.6 times the on-disk size in the worker. Check free memory before you migrate a large graph.
@@ -82,6 +90,8 @@ On a synthetic graph of 1,500 nodes and 2,250 edges where each record cites 32 o
 3. discovers the canonical graph IDs and builds the new index. When it is ready, it runs again any `cascade-update` that was deferred because the index was unavailable, so graph facts of memories superseded during the rebuild are marked stale. Startup runs deferred cascades again too whenever the index is ready, so a replay that fails or is cut short is retried at the next start. This includes cascades deferred by earlier releases, which are matched to their memory by ID.
 
 Each step saves its progress. If AgentMemory stops during the rebuild, the next start continues it. A paused index, or one with an unrecovered graph transaction, is not rebuilt automatically; it still needs `graph-index migrate --allow-legacy-scan`.
+
+The memory and disk figures above are measurements of the file-backed state worker, which holds every scope as parsed data in memory. With external backends active, derived index storage and worker memory follow the configured PostgreSQL and Neo4j stores instead of `state_store.db`.
 
 The CLI honors `AGENTMEMORY_URL`, local `--port` and `--instance` selection, and the existing credential resolution. Named instances sharing a home directory share its saved API credential by default. To use separate credentials, set a different `AGENTMEMORY_SECRET` for each instance and its clients, or use separate home directories. Equivalent authenticated endpoints are `GET /agentmemory/graph/index`, `POST /agentmemory/graph/index/migrate`, and `POST /agentmemory/graph/index/resume`. Mutation bodies accept only the boolean `allowLegacyScan` flag. Repeated start requests join the running job. Use one AgentMemory graph worker per state store; the writer lock coordinates operations within that worker.
 

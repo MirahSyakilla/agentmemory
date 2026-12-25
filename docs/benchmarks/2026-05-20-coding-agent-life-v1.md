@@ -1,4 +1,10 @@
-# 2026-05-20 — coding-agent-life-v1 (v0.9.26)
+# 2026-05-20: coding-agent-life-v1 (v0.9.26)
+
+## Archived upstream results (stock file state)
+
+This report covers the upstream AgentMemory v0.9.26 release on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current preliminary numbers, see [README.md](../../README.md).
+
+---
 
 **Bench:** coding-agent-life-v1 (15 sessions, 15 queries)
 **N:** 15
@@ -30,10 +36,10 @@ differentiate top-tier adapters.
 ## Headline
 
 `agentmemory-hybrid` hits **100% top-5 hit rate**, R@5 = **1.000**,
-P@5 = **0.240** (at the math ceiling — every gold session retrieved
+P@5 = **0.240** (at the math ceiling: every gold session retrieved
 in top-5).
 
-grep baseline: R@5 = **0.967**, P@5 = **0.227** — missed one gold
+grep baseline: R@5 = **0.967**, P@5 = **0.227**, missed one gold
 session in one multi-gold question. Lift is **recall**, not aggregate
 precision.
 
@@ -74,7 +80,7 @@ The differentiator at this corpus size is **temporal** (`What was shipped on Apr
 
 ## Methodology
 
-- 15 fictional Claude Code sessions across a 10-day stretch of a Rust CLI project (`shipctl`) — bug fixes, refactors, infra, perf, schema migrations, preferences, post-mortem
+- 15 fictional Claude Code sessions across a 10-day stretch of a Rust CLI project (`shipctl`): bug fixes, refactors, infra, perf, schema migrations, preferences, post-mortem
 - 15 hand-graded queries with `goldSessionIds[]` covering single-session, multi-session causal, multi-session review, preference, temporal
 - Each session ingested via `POST /agentmemory/remember` with `type=eval-session` and `concepts=[session_id]`
 - Each query hits `POST /agentmemory/smart-search` with `limit=50`; dedupe by session ID; truncate to K=5
@@ -96,6 +102,6 @@ Outputs land in `eval/reports/coding-life/`: `scores.ndjson` (per-query rows) an
 
 ## Notes
 
-- The single-session-feature tie (`Which PR introduced helm chart support?`) is interesting: query says `PR introduced helm chart` and gold session has `helm chart` literally — grep wins on lexical exactness, hybrid matches but doesn't outperform.
+- The single-session-feature tie (`Which PR introduced helm chart support?`) is interesting: query says `PR introduced helm chart` and gold session has `helm chart` literally, so grep wins on lexical exactness while hybrid matches but doesn't outperform.
 - The corpus is intentionally small for fast iteration. Hardening targets: paraphrased queries, synonym substitution, in-corpus distractors with shared keywords, longer multi-session chains.
-- Vector adapter not measured here — requires `OPENAI_API_KEY`; will be added in a follow-up scorecard alongside LongMemEval `_s`.
+- Vector adapter not measured here (requires `OPENAI_API_KEY`); will be added in a follow-up scorecard alongside LongMemEval `_s`.

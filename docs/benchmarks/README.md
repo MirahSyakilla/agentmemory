@@ -1,6 +1,37 @@
 # AgentMemory benchmarks
 
-[**The AgentMemory 0.9.37 candidate ranked first in six local retrieval comparisons**](2026-12-15-retrieval.md) on HotpotQA and LoCoMo against archived peer runs. At 400 tokens, it covered 175 of 200 HotpotQA questions and 978 of 1,531 LoCoMo questions.
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. The current preliminary benchmark tables live in the [root README](../../README.md).
+
+## This fork's current numbers (preliminary)
+
+Measured on the full corpus of about 900k observations, 1,700 sessions and 370k legacy graph records. Same host, 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. These are preliminary results taken while the graph index migration is still running.
+
+| Build | p50 | p95 | p99 | mean | Backend |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Stock 0.9.40 (default file state, BM25 only) | 651.2 ms | 3,422.7 ms | 4,432.5 ms | 909.9 ms | file state |
+| 0.9.29 (old external backend setup) | 52.0 ms | 501.1 ms | 3,449.7 ms | 187.3 ms | PG + Qdrant + Neo4j + Tantivy |
+| **This fork, typical run** | **56.6 ms** | 2,065.7 ms | 2,341.4 ms | 533.9 ms | PG + Qdrant + Neo4j + Tantivy |
+| **This fork, clean idle run** | **56.4 ms** | **59.9 ms** | **61.0 ms** | **55.9 ms** | PG + Qdrant + Neo4j + Tantivy |
+
+| Build | Observe x100 p50 | Observe x100 total | Stress throughput | Stress p50 | Stress p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock 0.9.40 (file state) | 62.4 ms | 55.5 s | 6.0 ops/s | 1,614.6 ms | 3,969.8 ms |
+| 0.9.29 (external backends) | 133.9 ms | **19.8 s** | 11.6 ops/s | 666.9 ms | 2,495.5 ms |
+| **This fork (external backends)** | LLM bound | LLM bound | **9.2 to 18.1 ops/s** | 441.7 to 1,747.8 ms | 1,491.9 to 1,940.8 ms |
+
+| Build | recall@5 | MRR | Why |
+| --- | ---: | ---: | --- |
+| Stock 0.9.40 (file state) | **0.96** | **0.86** | In memory BM25 reads the full corpus |
+| 0.9.29 (external backends) | 0.64 | 0.54 | Tantivy holds 20,000 docs, Qdrant 39,757 vectors |
+| **This fork (external backends)** | 0.64 | 0.475 | Same external indexes as 0.9.29 |
+
+The 102k observation staging run, operational costs, published competitor comparisons and the full methodology are in [README.md](../../README.md). After the graph index migration finishes, we will rerun a shared benchmark and update every table there.
+
+## Archived upstream results (stock file state)
+
+Everything below documents upstream AgentMemory 0.9.x releases on the stock file state store, including in-memory fixtures in CI. These numbers are not measurements of this fork's external backend setup. For this fork's numbers, use [README.md](../../README.md).
+
+[**Archived upstream: the AgentMemory 0.9.37 candidate ranked first in six local retrieval comparisons**](2026-12-15-retrieval.md) on HotpotQA and LoCoMo against archived peer runs. At 400 tokens, it covered 175 of 200 HotpotQA questions and 978 of 1,531 LoCoMo questions.
 
 Pick the question you need to answer. [Compare retrieval methods](https://www.agent-memory.dev/benchmarks) within AgentMemory, [compare local tools](https://www.agent-memory.dev/vs) on the same questions, or run the checks below from a checkout.
 
@@ -50,5 +81,5 @@ The [measurement guide](../../benchmark/COMPARISON.md) shows where the ordering 
 
 - [Local memory, team and worker checks](../../eval/README.md#run-locally) exercise isolation, restarts and handoffs. [Add and Search](../../eval/contract.md) exposes a temporary HTTP service for paired experiments.
 - [Capture costs and recovery](../../benchmark/README.md) measure the built CLI, storage and hooks.
-- [October retrieval results](2026-10-28-retrieval-evaluation.md), [October baseline](2026-10-09-evaluation-baseline.md) and [May coding fixture](2026-05-20-coding-agent-life-v1.md) describe their own checked-out versions.
+- [October retrieval results](2026-10-28-retrieval-evaluation.md), [October baseline](2026-10-09-evaluation-baseline.md) and [May coding fixture](2026-05-20-coding-agent-life-v1.md) are archived upstream runs of their own checked-out versions.
 - [Report template](TEMPLATE.md) records the exact command, selection rules, failed cases and evidence for a new measurement.

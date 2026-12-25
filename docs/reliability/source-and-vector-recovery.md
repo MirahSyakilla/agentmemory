@@ -2,6 +2,12 @@
 
 Compressed observations retain sanitized source fields for replay and export. The source lives in the same observation row and follows its deletion lifecycle. Search, context expansion, observation listings, shared feeds, and compressed live updates continue to return summaries without the retained source.
 
+## Fork external vector and lexical backends
+
+With `AGENTMEMORY_VECTOR_BACKEND=qdrant`, Qdrant holds the durable vectors and the worker disables the upstream in-memory vector checkpoint by constructing `IndexPersistence` with `null` for the vector index. Checkpoint saves, pending-log replay, recovery markers and `AGENTMEMORY_VECTOR_BACKFILL=all` do not run on that path; vector durability and recovery follow the Qdrant collection and its snapshots (see [fork-operations.md](../fork-operations.md#backups)). With `AGENTMEMORY_LEXICAL_BACKEND=tantivy`, Tantivy manages durable lexical coverage and the status reporter skips the in-memory unindexed-observation scan.
+
+The checkpoint, downgrade and backfill sections below describe the upstream in-memory vector path and apply when the external backends are unset. Source retention, token bounds and compression recovery behave the same on either path, with observation rows served by PostgreSQL when `AGENTMEMORY_METADATA_BACKEND=postgres`.
+
 ## Storage and token bounds
 
 Each serialized source is capped at 16 KiB, including its metadata. Oversized fields retain a prefix and set `truncated: true`; `originalBytes` records the source size before truncation. Previously discarded source cannot be reconstructed. Replay reports source availability and truncation separately for every observation.
@@ -14,7 +20,7 @@ Failed opt-in model compression keeps a searchable synthetic observation and ret
 
 Retention adds storage and serialization work. It does not enable model compression, inject extra source into ordinary recall, or add a queue. Explicit replay and export responses can be larger and can consume agent context if an agent requests them.
 
-## First checkpoint and crash window
+## First checkpoint and crash window (in-memory vector path)
 
 A fresh vector index schedules its first checkpoint within five seconds of completed vector work, or sooner when the configured interval requires it. Subsequent checkpoints use the configured interval, which defaults to 600,000 ms. Saves write changed vector entries with bounded concurrency rather than rewriting the full index per observation.
 
@@ -42,7 +48,7 @@ Removing or replacing a vector also invalidates its receipt. If deletion fails, 
 
 This is a process-crash optimization. Writes use the operating system's file cache without an extra disk sync per event. A failed write, corrupt file, full cache or power loss can require another embedding call. Capture acknowledgment, spool replay and the existing backfill policy remain independent.
 
-## Resuming missing vector coverage
+## Resuming missing vector coverage (in-memory vector path)
 
 A full-store recovery marker stays in StateKV until the planned recovery is complete and its vector checkpoint succeeds. The checkpoint retains the active cutoff and widens its fallback to full recovery before completion, so a crash during marker deletion cannot lose a queued record whose timestamp moved backwards. Coverage is checked again after deletion, including snapshot replacements that keep old timestamps. Dimension resets and unreadable or wrong-dimension pending entries require full recovery. They no longer reuse the discarded checkpoint's timestamp as a cutoff.
 
@@ -58,6 +64,8 @@ Vectors from models of different widths cannot be compared. When the saved vecto
 
 - Switch back to the model that wrote the vectors. They load again, and records deleted in the meantime stay deleted.
 - Set `AGENTMEMORY_DROP_STALE_INDEX=true` and `AGENTMEMORY_VECTOR_BACKFILL=all` to discard them and embed every record with the current model. Remove `AGENTMEMORY_DROP_STALE_INDEX` afterwards.
+
+With `AGENTMEMORY_VECTOR_BACKEND=qdrant`, Qdrant enforces the collection's vector size at startup and reports a size mismatch instead of loading a file checkpoint. Match the collection dimensions to the embedding model, or recreate the collection and re-embed.
 
 ## Verification
 

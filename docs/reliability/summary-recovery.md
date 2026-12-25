@@ -2,6 +2,8 @@
 
 Capture acknowledgement confirms that an observation was stored. Compression and session summarization can finish later. A completed session can therefore temporarily have a summary that does not include its latest processed observation.
 
+With `AGENTMEMORY_METADATA_BACKEND=postgres`, summary repair work and session summaries are stored in PostgreSQL rather than `state_store.db`, so they survive worker restarts through database restarts. The concurrency limits and locks described below still coordinate one worker process; they are not distributed locks across workers, and the recovery timing and model behavior are unchanged.
+
 Session close records durable summary work before dispatching background processing. The worker checks that work at startup and every 30 seconds, including when idle-session finalization is disabled. When `AGENTMEMORY_AUTO_COMPRESS=true`, recovery retries pending observation compression through the existing compression functions, then refreshes the summary. Disabling automatic compression retains pending observations and repair work without retrying their compression, including after restart. Explicit [manual compression retries](compression-recovery.md) remain available. Re-enabling automatic compression allows repair to continue on its next due attempt. Provider failures retain the work for another attempt with bounded backoff. Missing source remains pending because the worker cannot reconstruct evidence that was never retained.
 
 The compression setting does not disable session summaries for observations that need no compression. Summarization remains available with a configured provider; repair waits while observations still require compression.

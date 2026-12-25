@@ -1,5 +1,11 @@
 # Retrieval evaluation, 2026-10-28
 
+## Archived upstream results (stock file state)
+
+This component-level report covers an upstream AgentMemory 0.9.31 checkout on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current preliminary numbers, see [README.md](../../README.md).
+
+---
+
 AgentMemory 0.9.31 development checkout, revision `3f8784d10c2e996873d4392b85226a5d042def0e`. These runs exercise the production BM25 `SearchIndex` directly and a lexical baseline over identical supplied sessions. They do not exercise the daemon, hooks, compression, vectors, graph, persistence, or an answer-generating model.
 
 ## Results

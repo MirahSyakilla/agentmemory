@@ -1,14 +1,22 @@
 # DeepSeek Harness
 
+## This fork's setup
+
+This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on localhost. Follow [docs/fork-install.md](fork-install.md) to build the checkout, write `~/.agentmemory/.env` and start the daemon with `node dist/cli.mjs --tools all`. Leaving the external backend switches unset restores upstream 0.9.40 file state. For OpenCode clients, that guide wires the V2 capture plugin at `plugin/opencode/agentmemory-capture.ts` and the standalone MCP at `dist/standalone.mjs`.
+
 Tested with DeepSeek Harness (`dsh`) 0.2.1-rc.2.
 
-Start AgentMemory, then connect the MCP tools:
+Start this fork's daemon, then connect the MCP tools from the same checkout:
 
 ```bash
-npx -y @agentmemory/agentmemory@latest
+# In the checkout, after setting ~/.agentmemory/.env:
+set -a; source ~/.agentmemory/.env; set +a
+setsid nohup node dist/cli.mjs --tools all > agentmemory.log 2>&1 < /dev/null &
 # In another terminal:
-npx -y @agentmemory/agentmemory@latest connect dsh
+node dist/cli.mjs connect dsh
 ```
+
+Upstream's `npx -y @agentmemory/agentmemory@latest` installs the stock file state package and does not enable this fork's databases.
 
 The adapter writes the home-level `$DSH_HOME/cordis.patch.yml`, shared by all Harness profiles. `DSH_HOME` defaults to `~/.dsh`. Existing plugins are preserved. Use `--force` to refresh an existing AgentMemory entry after upgrading.
 
@@ -16,12 +24,13 @@ Setup also adds memory tool guidance to `$DSH_HOME/AGENTS.md`, preserving existi
 
 ## Automatic capture
 
-Install AgentMemory in a stable location, then enable its bundled native DSH plugin:
+Keep this fork's checkout in a stable location so the bundled native DSH plugin stays available, then enable it:
 
 ```bash
-npm install -g @agentmemory/agentmemory
-agentmemory connect dsh --with-hooks
+node dist/cli.mjs connect dsh --with-hooks
 ```
+
+Upstream's `npm install -g @agentmemory/agentmemory` installs the stock package; use this fork's checkout to get its external backends.
 
 Restart Harness after setup. The plugin captures user prompts, assistant replies, tool results and failures, permission prompts, and compaction summaries. It starts and ends memory sessions and supplies saved context as reference data before the first model request. Images and synthetic user messages are excluded from capture. Tool capture honors `AGENTMEMORY_CAPTURE_ALLOW`, `AGENTMEMORY_CAPTURE_DENY`, and `AGENTMEMORY_CAPTURE_OUTPUT_MAX` (8,000 characters by default). Failed observation deliveries use AgentMemory's bounded local capture spool and retry while Harness runs or when it next starts.
 
@@ -51,4 +60,4 @@ For queues tied to a specific URL, you can also leave Harness running and connec
 
 If you need offline capacity before reconnecting, raise the limit and restart Harness. Leave room for the protected copy and the new captures. Finish recovery before downgrading. Older clients ignore protected files and omit them from their byte counts. Use an updated client to finish recovery if you already downgraded.
 
-Ask the agent to save a distinct test fact and recall it in a new session. With hooks enabled, also confirm the session and prompt appear in the AgentMemory viewer. Successful MCP calls alone do not verify automatic capture.
+Ask the agent to save a distinct test fact and recall it in a new session. With hooks enabled, also confirm the session and prompt appear in the AgentMemory viewer (port 4113 in this fork's example `.env`). Successful MCP calls alone do not verify automatic capture.

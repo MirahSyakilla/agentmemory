@@ -1,5 +1,7 @@
 # Roadmap
 
+Fork note: this is the upstream public roadmap for AgentMemory 0.9.40. This personal fork keeps the 0.9.40 feature set and adds opt in PostgreSQL, Qdrant, Neo4j and Tantivy backends, custom LLM and embedding providers, and viewer changes documented in [README.md](README.md) and [docs/fork-operations.md](docs/fork-operations.md). For setup on this fork, follow [docs/fork-install.md](docs/fork-install.md); upstream release and install pointers below apply to stock 0.9.40 rather than to this fork's local build.
+
 This is agentmemory's public 12-month roadmap. It covers Q2 2026 through Q1 2027. The roadmap is the source of truth for where the project is heading; anything significant that lands in main should trace back to an item here or a ratified issue.
 
 Items shift as evidence changes. Each quarter we publish a short retrospective on what landed, what slipped, and why — attached to the release notes.

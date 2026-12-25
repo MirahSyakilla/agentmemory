@@ -1,5 +1,11 @@
 # Multi-hop evidence in 200 tokens
 
+## Archived upstream results (stock file state)
+
+This passage evaluation covers upstream AgentMemory revisions on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current preliminary numbers, see [README.md](../../README.md).
+
+---
+
 14 December 2026 · [Explore the results](https://www.agent-memory.dev/benchmarks#multi-hop) · [Aggregate data](../../website/public/multi-hop-evidence.json)
 
 On 450 HotpotQA questions, the revised selector fit all supporting sentences into 200 tokens for **369 questions (82.0%)**, up from 363 (80.7%). GPT gained one exact answer and Claude gained six. Both readers still missed 93 questions where the excerpts contained every annotated sentence.
