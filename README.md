@@ -150,32 +150,23 @@ The Overview page shows five cards:
 | Context saved | Rough token savings estimate, see below |
 | Cost saved | Rough input token cost savings for four models, see below |
 
-### Why Context saved shows 99.8 percent
+### Why Context saved is near 100 percent
 
-The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store. Stored observations are compressed or synthetic, so their JSON size understates the raw prompts and tool outputs that had to be processed before summarization and compression. The endpoint samples 2,000 stored observations to report the stored size (~221 tokens each), then uses a conservative pre-compression token factor per observation (default 1500, adjustable with `AGENTMEMORY_RAW_TOKEN_ESTIMATE`):
+The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store. Each new observation records `rawTokens`, the measured size of the raw observation payload at capture time before source truncation and compression (character count divided by 4). The endpoint samples up to 5,000 stored observations, averages their measured `rawTokens`, and falls back to stored JSON size for legacy records that have no measurement:
 
 ```text
-tokensPerObservation = AGENTMEMORY_RAW_TOKEN_ESTIMATE (default 1500)
+tokensPerObservation = average measured rawTokens from the sample
 full = sum(all sessions: observationCount * tokensPerObservation)
 injected = sum(all sessions: min(2000, observationCount * tokensPerObservation))
 saved = full - injected
-percent = saved / full
+percent = min(99.9, saved / full), one decimal
 ```
 
-With 903,923 observations across 1,715 sessions, that is about 1.356 billion assumed pre-compression replay tokens minus about 3.35 million injected context tokens, so roughly 1.353 billion saved tokens, or 99.75 percent (shown as 99.8). It is a whole corpus upper bound, not a measured single conversation saving or your actual API bill. Real requests replay the active session context, not the entire historical corpus, and often use prompt caching. The tooltip says the same.
+Because `full` assumes replaying the entire historical corpus in one prompt while `injected` is capped at 2,000 tokens per session, the percentage sits near 100 percent. It is a **whole corpus upper bound**, not a measured single conversation saving or your actual API bill. Real requests replay the active session context, not the entire historical corpus, and often use prompt caching. There is no env knob to inflate the factor; the number comes from measured capture data (or the stored size fallback for older records).
 
 ### Cost saved card
 
-The cell to the right of Context saved converts the same whole corpus saved tokens into input token cost (`model pricing*token per million`), using current per million input rates:
-
-| Model | Input rate per 1M | Whole corpus estimate at 1.353B saved tokens |
-| --- | ---: | ---: |
-| GPT 6.3 Astra | $8.00 | $10,820.25 |
-| Google 4 Carbon | $4.00 | $5,410.12 |
-| Claude Opus 5.6 | $4.00 | $5,410.12 |
-| DeepSeek v4.1 Flash Latest | $0.15 | $202.88 |
-
-This excludes cached input discounts and long context surcharges (Astra doubles input cost above 272k tokens). It scales linearly with `AGENTMEMORY_RAW_TOKEN_ESTIMATE`.
+The cell to the right of Context saved converts the same whole corpus saved tokens into input token cost (`model pricing*token per million`), using current per million input rates. It scales with the measured `tokensPerObservation`, so as more measured observations accumulate, both cards update automatically. This excludes cached input discounts and long context surcharges (Astra doubles input cost above 272k tokens).
 
 ### Memory activity
 

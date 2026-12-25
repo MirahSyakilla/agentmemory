@@ -141,6 +141,8 @@ export interface CompressedObservation {
   captureKey?: string;
   compressedAt?: string;
   compression?: ObservationCompression;
+  /** Approximate tokens in the raw observation before synthetic compression. */
+  rawTokens?: number;
 }
 
 export type ObservationType =

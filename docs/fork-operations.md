@@ -92,13 +92,13 @@ This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j 
 
 These are different kinds of records. `Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. 1,581 long term memories distilled from 903,762 observations across 1,703 sessions is normal for this corpus, especially because consolidation only started producing rows after the LLM provider was enabled. There is no missing data just because the memory count is smaller than the observation count.
 
-**Context saved 99.8 percent (~1.353 billion tokens)**
+**Context saved near 100 percent (upper bound)**
 
-The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. Stored observations are compressed or synthetic, so the endpoint samples 2,000 stored observations to report the stored size (~221 tokens each), then uses a conservative pre-compression token factor (`AGENTMEMORY_RAW_TOKEN_ESTIMATE`, default 1500 tokens per observation) to account for the raw prompts and tool outputs processed before summarization and compression. With a 2,000 token injection budget per session it reports `full - injected` as saved. It is a whole corpus upper bound (99.75 percent, displayed as 99.8), not a measured single conversation saving or your actual API bill. Real requests replay the active session context rather than the entire historical corpus, and often use prompt caching. The tooltip says the same.
+The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. Each new observation records `rawTokens` at capture time (raw payload character count divided by 4, before source truncation and compression). The endpoint samples up to 5,000 stored observations, averages their measured `rawTokens`, and falls back to stored JSON size for legacy records without a measurement. With a 2,000 token injection budget per session it reports `full - injected` as saved, capped at 99.9 percent and shown to one decimal. It is a whole corpus upper bound, not a measured single conversation saving or your actual API bill. There is no env knob to change the factor; it comes from measured capture data. The tooltip says the same.
 
 **Cost saved**
 
-The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). At 1.353 billion saved tokens that is about $10,820.25, $5,410.12, $5,410.12 and $202.88. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
+The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). It scales with the measured `tokensPerObservation` and updates as more measured observations accumulate. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
 
 **Memory activity**
 

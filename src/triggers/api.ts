@@ -1687,29 +1687,49 @@ export function registerApiTriggers(
   // Whole-corpus context and cost estimate for the Overview cards.
   // The per-observation token size is measured from a cached sample of stored
   // observation JSON (4 chars per token) instead of a fixed guess.
-  let tokenSampleCache: { at: number; tokensPerObservation: number; sampleSize: number } | null = null;
-  async function measureTokensPerObservation(sessions: Session[]): Promise<{ tokensPerObservation: number; sampleSize: number }> {
+  let tokenSampleCache: {
+    at: number;
+    tokensPerObservation: number;
+    storedTokensPerObservation: number;
+    sampleSize: number;
+    measuredCount: number;
+  } | null = null;
+  async function measureTokensPerObservation(sessions: Session[]) {
     if (tokenSampleCache && Date.now() - tokenSampleCache.at < 10 * 60 * 1000) {
-      return { tokensPerObservation: tokenSampleCache.tokensPerObservation, sampleSize: tokenSampleCache.sampleSize };
+      return tokenSampleCache;
     }
-    const step = Math.max(1, Math.floor(sessions.length / 40));
-    let chars = 0;
+    const step = Math.max(1, Math.floor(sessions.length / 60));
+    let rawTokens = 0;
+    let storedChars = 0;
     let count = 0;
-    for (let i = 0; i < sessions.length && count < 2000; i += step) {
+    let measuredCount = 0;
+    for (let i = 0; i < sessions.length && count < 5000; i += step) {
       const sid = sessions[i]?.id;
       if (!sid) continue;
-      for await (const page of kv.iterate<CompressedObservation>(KV.observations(sid), { pageSize: 50 })) {
+      for await (const page of kv.iterate<CompressedObservation>(KV.observations(sid), { pageSize: 100 })) {
         for (const obs of page) {
-          chars += JSON.stringify(obs).length;
+          storedChars += JSON.stringify(obs).length;
+          if (typeof obs?.rawTokens === "number" && Number.isFinite(obs.rawTokens) && obs.rawTokens > 0) {
+            rawTokens += obs.rawTokens;
+            measuredCount++;
+          } else {
+            rawTokens += JSON.stringify(obs).length / 4;
+          }
           count++;
-          if (count >= 2000) break;
+          if (count >= 5000) break;
         }
-        if (count >= 2000) break;
+        if (count >= 5000) break;
       }
     }
-    const tokensPerObservation = count > 0 ? Math.max(1, Math.round(chars / count / 4)) : 300;
-    tokenSampleCache = { at: Date.now(), tokensPerObservation, sampleSize: count };
-    return { tokensPerObservation, sampleSize: count };
+    const result = {
+      at: Date.now(),
+      tokensPerObservation: count > 0 ? Math.max(1, Math.round(rawTokens / count)) : 300,
+      storedTokensPerObservation: count > 0 ? Math.max(1, Math.round(storedChars / count / 4)) : 300,
+      sampleSize: count,
+      measuredCount,
+    };
+    tokenSampleCache = result;
+    return result;
   }
   sdk.registerFunction("api::context-estimate",
     async (req: HttpRequest): Promise<Response> => {
@@ -1718,15 +1738,7 @@ export function registerApiTriggers(
       const rawBudget = Number.parseInt(String(req.query_params?.["tokenBudget"] ?? "2000"), 10);
       const tokenBudget = Number.isFinite(rawBudget) && rawBudget > 0 ? Math.min(rawBudget, 100000) : 2000;
       const sessions = await kv.list<Session>(KV.sessions);
-      const { tokensPerObservation: storedTokensPerObservation, sampleSize } = await measureTokensPerObservation(sessions);
-      // Stored observations are compressed or synthetic, so their JSON size
-      // understates the raw prompt and tool output that would have to be
-      // replayed without memory. Estimate pre-compression input tokens with a
-      // conservative configurable factor (default 1500 tokens per observation).
-      const rawOverride = Number.parseInt(String(getEnvVar("AGENTMEMORY_RAW_TOKEN_ESTIMATE") ?? ""), 10);
-      const tokensPerObservation = Number.isFinite(rawOverride) && rawOverride >= 80 && rawOverride <= 100000
-        ? rawOverride
-        : Math.max(1500, storedTokensPerObservation * 5);
+      const { tokensPerObservation, storedTokensPerObservation, sampleSize, measuredCount } = await measureTokensPerObservation(sessions);
       let observations = 0;
       let full = 0;
       let injected = 0;
@@ -1746,6 +1758,7 @@ export function registerApiTriggers(
           tokensPerObservation,
           storedTokensPerObservation,
           sampleSize,
+          measuredCount,
           observations,
           sessions: sessions.length,
           full,

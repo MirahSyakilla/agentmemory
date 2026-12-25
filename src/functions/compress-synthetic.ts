@@ -124,5 +124,13 @@ export function buildSyntheticCompression(
   if (raw.agentId) result.agentId = raw.agentId;
   if (raw.origin) result.origin = raw.origin;
   if (raw.captureKey) result.captureKey = raw.captureKey;
+  // Measured at capture time, before source budgeting or summarization.
+  // Stored as a small number so whole-corpus estimates never depend on a
+  // hand tuned token factor.
+  try {
+    result.rawTokens = Math.max(1, Math.round(JSON.stringify(raw).length / 4));
+  } catch {
+    result.rawTokens = Math.max(1, Math.round(narrativeParts.join(" | ").length / 4));
+  }
   return result;
 }
