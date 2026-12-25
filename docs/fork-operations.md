@@ -92,9 +92,9 @@ This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j 
 
 These are different kinds of records. `Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. 1,581 long term memories distilled from 903,762 observations across 1,703 sessions is normal for this corpus, especially because consolidation only started producing rows after the LLM provider was enabled. There is no missing data just because the memory count is smaller than the observation count.
 
-**Context saved 100 percent (~1.353 billion tokens)**
+**Context saved 99.8 percent (~1.353 billion tokens)**
 
-The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. Stored observations are compressed or synthetic, so the endpoint samples 2,000 stored observations to report the stored size (~221 tokens each), then uses a conservative pre-compression token factor (`AGENTMEMORY_RAW_TOKEN_ESTIMATE`, default 1500 tokens per observation) to account for the raw prompts and tool outputs processed before summarization and compression. With a 2,000 token injection budget per session it reports `full - injected` as saved. It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
+The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. Stored observations are compressed or synthetic, so the endpoint samples 2,000 stored observations to report the stored size (~221 tokens each), then uses a conservative pre-compression token factor (`AGENTMEMORY_RAW_TOKEN_ESTIMATE`, default 1500 tokens per observation) to account for the raw prompts and tool outputs processed before summarization and compression. With a 2,000 token injection budget per session it reports `full - injected` as saved. It is a whole corpus upper bound (99.75 percent, displayed as 99.8), not a measured single conversation saving or your actual API bill. Real requests replay the active session context rather than the entire historical corpus, and often use prompt caching. The tooltip says the same.
 
 **Cost saved**
 

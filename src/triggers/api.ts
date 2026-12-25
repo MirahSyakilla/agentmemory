@@ -1751,7 +1751,8 @@ export function registerApiTriggers(
           full,
           injected,
           saved,
-          percent: full > 0 ? Math.round((saved / full) * 100) : 0,
+          // Keep one decimal and never round an upper-bound estimate to 100%.
+          percent: full > 0 ? Math.min(99.9, Math.round((saved / full) * 1000) / 10) : 0,
         },
       };
     },

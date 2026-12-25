@@ -150,7 +150,7 @@ The Overview page shows five cards:
 | Context saved | Rough token savings estimate, see below |
 | Cost saved | Rough input token cost savings for four models, see below |
 
-### Why Context saved shows 100 percent
+### Why Context saved shows 99.8 percent
 
 The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store. Stored observations are compressed or synthetic, so their JSON size understates the raw prompts and tool outputs that had to be processed before summarization and compression. The endpoint samples 2,000 stored observations to report the stored size (~221 tokens each), then uses a conservative pre-compression token factor per observation (default 1500, adjustable with `AGENTMEMORY_RAW_TOKEN_ESTIMATE`):
 
@@ -162,7 +162,7 @@ saved = full - injected
 percent = saved / full
 ```
 
-With 903,923 observations across 1,715 sessions, that is about 1.356 billion assumed pre-compression replay tokens minus about 3.35 million injected context tokens, so roughly 1.353 billion saved tokens, or 100 percent. It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
+With 903,923 observations across 1,715 sessions, that is about 1.356 billion assumed pre-compression replay tokens minus about 3.35 million injected context tokens, so roughly 1.353 billion saved tokens, or 99.75 percent (shown as 99.8). It is a whole corpus upper bound, not a measured single conversation saving or your actual API bill. Real requests replay the active session context, not the entire historical corpus, and often use prompt caching. The tooltip says the same.
 
 ### Cost saved card
 
