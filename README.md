@@ -150,35 +150,38 @@ The Overview page shows five cards:
 | Context saved | Rough token savings estimate, see below |
 | Cost saved | Rough input token cost savings for four models, see below |
 
-### Why Context saved shows 97 percent
+### Why Context saved shows 99 percent
 
-The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store:
+The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store. The average tokens per observation is measured from a cached sample of 2,000 stored observation records (about 4 characters per token), instead of a fixed guess:
 
 ```text
-full = sum(all sessions: observationCount * 80)
-injected = sum(all sessions: min(2000, observationCount * 80))
+tokensPerObservation = measured average from stored observation JSON
+full = sum(all sessions: observationCount * tokensPerObservation)
+injected = sum(all sessions: min(2000, observationCount * tokensPerObservation))
 saved = full - injected
 percent = saved / full
 ```
 
-With 903,923 observations across 1,715 sessions, that is about 72.3 million assumed replay tokens minus about 2.3 million injected context tokens, so roughly 70.0 million saved tokens, or 97 percent (96.8 rounded). It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
+With 903,923 observations across 1,715 sessions and a measured ~221 tokens per observation, that is about 199.8 million assumed replay tokens minus about 2.8 million injected context tokens, so roughly 197.0 million saved tokens, or 99 percent. It is a whole corpus planning estimate based on stored observations, not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
 ### Cost saved card
 
-The cell to the right of Context saved converts the same whole corpus saved tokens into input token cost, using current per million input rates:
+The cell to the right of Context saved converts the same whole corpus saved tokens into input token cost (`model pricing*token per million`), using current per million input rates:
 
-| Model | Input rate per 1M | Whole corpus estimate at 70.0M saved tokens |
+| Model | Input rate per 1M | Whole corpus estimate at 197.0M saved tokens |
 | --- | ---: | ---: |
-| GPT 6.3 Astra | $8.00 | $560.03 |
-| Google 4 Carbon | $4.00 | $280.01 |
-| Claude Opus 5.6 | $4.00 | $280.01 |
-| DeepSeek v4.1 Flash Latest | $0.15 | $10.50 |
+| GPT 6.3 Astra | $8.00 | $1,576.02 |
+| Google 4 Carbon | $4.00 | $788.01 |
+| Claude Opus 5.6 | $4.00 | $788.01 |
+| DeepSeek v4.1 Flash Latest | $0.15 | $29.55 |
 
 This excludes cached input discounts and long context surcharges (Astra doubles input cost above 272k tokens). It scales linearly with the saved token estimate above.
 
 ### Memory activity
 
-The activity chart defaults to **All Time**. All Time groups by month, or by year if the loaded history spans more than four years, so thousands of daily bars do not turn into noise. The `7D` and `30D` buttons still work for daily detail. Top projects follows the selected range.
+The activity chart is a **multi line chart** (orange for Memories saved, cyan for Sessions started) and defaults to **All Time**. All Time groups by month, or by year if the loaded history spans more than four years, and falls back to daily points for short loaded histories. The `7D` and `30D` buttons still work for daily detail. Top projects follows the selected range.
+
+When external lexical or vector backends are active, the worker reports their real sizes in the Health page (20,000 Tantivy documents and 39,794 Qdrant vectors here) instead of 0, and disables the in memory vector checkpoint so no spurious recovery error appears.
 
 ### Graph tab
 

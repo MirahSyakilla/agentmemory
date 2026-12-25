@@ -92,17 +92,19 @@ This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j 
 
 These are different kinds of records. `Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. 1,581 long term memories distilled from 903,762 observations across 1,703 sessions is normal for this corpus, especially because consolidation only started producing rows after the LLM provider was enabled. There is no missing data just because the memory count is smaller than the observation count.
 
-**Context saved 97 percent (~70.0 million tokens)**
+**Context saved 99 percent (~197.0 million tokens)**
 
-The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. It assumes 80 tokens per observation and a 2,000 token injection budget per session, then reports `full - injected` as saved. It is a whole corpus planning estimate (roughly what you would avoid if you replayed every observation instead of injecting compact context), not a measured single conversation saving or an actual API bill. The tooltip says the same.
+The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. It measures the average tokens per observation from a cached sample of 2,000 stored observation records (about 4 characters per token, around 221 tokens per observation here) and applies a 2,000 token injection budget per session, then reports `full - injected` as saved. It is a whole corpus planning estimate based on stored observations, not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
 **Cost saved**
 
-The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). At 70.0 million saved tokens that is about $560.03, $280.01, $280.01 and $10.50. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
+The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). At 197.0 million saved tokens that is about $1,576.02, $788.01, $788.01 and $29.55. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
 
 **Memory activity**
 
-Defaults to All Time, bucketed by month (or year for spans over four years). The 7D and 30D buttons show daily bars for short windows. Activity is computed from the 100 loaded memories and 100 loaded sessions, so the subtitle says "Partial history" when more records exist on the server.
+A multi line chart (orange for Memories saved, cyan for Sessions started) that defaults to All Time, bucketed by month (or year for spans over four years, daily for short loaded histories). The 7D and 30D buttons show daily points for short windows. Activity is computed from the 100 loaded memories and 100 loaded sessions, so the subtitle says "Partial history" when more records exist on the server.
+
+The Health page Search index card shows the real sizes of the external stores (Tantivy documents and Qdrant vectors) when they are active. Because Qdrant holds its own durable vectors, the in memory vector checkpoint is disabled on this fork, so a fresh boot does not show a "Persisted vector checkpoint is unavailable" error.
 
 ## Restarting the server side service
 
