@@ -150,7 +150,7 @@ The Overview page shows five cards:
 | Context saved | Rough token savings estimate, see below |
 | Cost saved | Rough input token cost savings for four models, see below |
 
-### Why Context saved shows 96.8 percent
+### Why Context saved shows 97 percent
 
 The viewer calls `GET /agentmemory/context-estimate`, which runs on the server over **every session and every observation** in the store:
 
@@ -161,7 +161,7 @@ saved = full - injected
 percent = saved / full
 ```
 
-With 903,923 observations across 1,715 sessions, that is about 72.3 million assumed replay tokens minus about 2.3 million injected context tokens, so roughly 70.0 million saved tokens, or 96.8 percent. It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
+With 903,923 observations across 1,715 sessions, that is about 72.3 million assumed replay tokens minus about 2.3 million injected context tokens, so roughly 70.0 million saved tokens, or 97 percent (96.8 rounded). It is a whole corpus planning estimate, not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
 ### Cost saved card
 

@@ -92,7 +92,7 @@ This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j 
 
 These are different kinds of records. `Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. 1,581 long term memories distilled from 903,762 observations across 1,703 sessions is normal for this corpus, especially because consolidation only started producing rows after the LLM provider was enabled. There is no missing data just because the memory count is smaller than the observation count.
 
-**Context saved 96.8 percent (~70.0 million tokens)**
+**Context saved 97 percent (~70.0 million tokens)**
 
 The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. It assumes 80 tokens per observation and a 2,000 token injection budget per session, then reports `full - injected` as saved. It is a whole corpus planning estimate (roughly what you would avoid if you replayed every observation instead of injecting compact context), not a measured single conversation saving or an actual API bill. The tooltip says the same.
 
