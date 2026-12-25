@@ -3415,22 +3415,37 @@
           if (!isNaN(d.getTime()) && d < earliest) earliest = d;
         });
         var months = (today.getFullYear() - earliest.getFullYear()) * 12 + (today.getMonth() - earliest.getMonth());
-        bucketMode = months > 48 ? 'year' : 'month';
-        var cursor = bucketMode === 'year'
-          ? new Date(earliest.getFullYear(), 0, 1)
-          : new Date(earliest.getFullYear(), earliest.getMonth(), 1);
-        var end = new Date(today.getFullYear(), today.getMonth(), 1);
-        while (cursor <= end) {
-          var bKey = bucketMode === 'year'
-            ? String(cursor.getFullYear())
-            : cursor.getFullYear() + '-' + String(cursor.getMonth() + 1).padStart(2, '0');
-          var bLabel = bucketMode === 'year' ? String(cursor.getFullYear()) : monthFmt.format(cursor);
-          var bucketDay = { key: bKey, label: bLabel, saves: 0, starts: 0 };
-          days.push(bucketDay);
-          byDate.set(bKey, bucketDay);
-          cursor = bucketMode === 'year'
-            ? new Date(cursor.getFullYear() + 1, 0, 1)
-            : new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+        bucketMode = months > 48 ? 'year' : months > 2 ? 'month' : 'day';
+        if (bucketMode === 'day') {
+          // Short loaded histories stay on daily bars instead of collapsing to
+          // one monthly column with repeated labels.
+          var startDay = new Date(earliest.getFullYear(), earliest.getMonth(), earliest.getDate());
+          var todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+          var span = Math.min(90, Math.round((todayDay - startDay) / 86400000) + 1);
+          for (var k = span - 1; k >= 0; k--) {
+            var dDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() - k);
+            var dKey = dDate.toDateString();
+            var dBucket = { key: dKey, label: dayFmt.format(dDate), saves: 0, starts: 0 };
+            days.push(dBucket);
+            byDate.set(dKey, dBucket);
+          }
+        } else {
+          var cursor = bucketMode === 'year'
+            ? new Date(earliest.getFullYear(), 0, 1)
+            : new Date(earliest.getFullYear(), earliest.getMonth(), 1);
+          var end = new Date(today.getFullYear(), today.getMonth(), 1);
+          while (cursor <= end) {
+            var bKey = bucketMode === 'year'
+              ? String(cursor.getFullYear())
+              : cursor.getFullYear() + '-' + String(cursor.getMonth() + 1).padStart(2, '0');
+            var bLabel = bucketMode === 'year' ? String(cursor.getFullYear()) : monthFmt.format(cursor);
+            var bucketDay = { key: bKey, label: bLabel, saves: 0, starts: 0 };
+            days.push(bucketDay);
+            byDate.set(bKey, bucketDay);
+            cursor = bucketMode === 'year'
+              ? new Date(cursor.getFullYear() + 1, 0, 1)
+              : new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1);
+          }
         }
       } else {
         for (var i = range - 1; i >= 0; i--) {
