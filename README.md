@@ -138,6 +138,8 @@ We also added `Neo4jGraphKVBackend.scanPage` so 0.9.40 graph index discovery can
 
 Open `http://localhost:4113` through the tunnel. The secret is read from `~/.agentmemory/.env`, or pasted once in the viewer authorization prompt.
 
+![Our fork Overview page with five stat cards and All Time activity](assets/fork-viewer-overview.png)
+
 The Overview page shows five cards:
 
 | Card | What it actually means |
