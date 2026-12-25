@@ -11,6 +11,7 @@ vi.mock("../src/functions/search.js", () => ({
     add: (row: CompressedObservation) => indexed.set(row.id, structuredClone(row)),
     remove: (id: string) => indexed.delete(id),
   }),
+  indexObservationHotPath: (row: CompressedObservation) => indexed.set(row.id, structuredClone(row)),
   getVectorIndex: () => null,
   scheduleIndexSave: () => {},
   vectorIndexAddGuarded: async () => false,

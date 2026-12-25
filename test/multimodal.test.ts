@@ -16,6 +16,7 @@ vi.mock("../src/functions/search.js", () => ({
   getSearchIndex: () => ({
     add: vi.fn(),
   }),
+  indexObservationHotPath: vi.fn(),
   vectorIndexAddGuarded: vi.fn().mockResolvedValue(false),
   scheduleIndexSave: vi.fn(),
 }));

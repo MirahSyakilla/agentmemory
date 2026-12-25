@@ -41,6 +41,11 @@ export function getLexicalStore(): LexicalStore | null {
   return lexicalStore
 }
 
+/** Capture hot path: only update the in-memory index when no external lexical store is active. */
+export function indexObservationHotPath(obs: CompressedObservation): void {
+  if (!lexicalStore) getSearchIndex().add(obs)
+}
+
 export function setVectorStore(store: VectorStore | null): void {
   vectorStore = store
 }
