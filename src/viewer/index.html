@@ -2833,7 +2833,8 @@
         var readErrorBody = fetchOpts.readErrorBody;
         delete fetchOpts.readErrorBody;
         var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        var timer = controller ? setTimeout(function() { controller.abort(); }, 25000) : null;
+        var timeoutMs = (opts && opts.timeoutMs) || 90000;
+        var timer = controller ? setTimeout(function() { controller.abort(); }, timeoutMs) : null;
         if (controller) fetchOpts.signal = controller.signal;
         var res;
         try {
@@ -10019,6 +10020,7 @@
     }
 
     var resyncing = null;
+    var snapshotRetryTimer = null;
     function resetLoadedKindForReload(kind) {
       store.loaded[kind] = false;
       if (kind === 'action') {
@@ -10065,6 +10067,18 @@
           updateFooter();
         } finally {
           resyncing = null;
+          // A slow store can make the initial snapshot fail even while SSE is
+          // live. Keep retrying until the first snapshot lands so no tab stays
+          // stuck on "Connecting to agentmemory".
+          if (!store.snapshot && conn.state === 'live' && !snapshotRetryTimer && typeof setTimeout === 'function') {
+            snapshotRetryTimer = setTimeout(function() {
+              snapshotRetryTimer = null;
+              if (!store.snapshot && conn.state === 'live') resyncAfterConnect(true);
+            }, 5000);
+          } else if (store.snapshot && snapshotRetryTimer) {
+            clearTimeout(snapshotRetryTimer);
+            snapshotRetryTimer = null;
+          }
         }
       })();
       return resyncing;
