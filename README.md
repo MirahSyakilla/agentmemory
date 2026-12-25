@@ -21,19 +21,101 @@ Guides:
 
 Stock 0.9.40 defaults to a file based state store. On a corpus of about 900k observations, 1,700 sessions and 370k legacy graph records, that default was far too slow for search and stress. Wiring the external databases into 0.9.40 restores the speed of the older external backend setup while keeping the 0.9.40 feature set.
 
-Same host, same 25 queries repeated 4 times, 100 sequential observes, 10 thread mixed 12 second stress run, idle host:
+Same host, same 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. All numbers come from saved runs on this corpus.
 
-| Build | Search p50 | Search p95 | recall@5 | Stress throughput | Backend |
+### Full corpus search latency
+
+| Build | p50 | p95 | p99 | mean | Backend |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Stock 0.9.40 (default file state, BM25 only) | 651 ms | 3,423 ms | 0.96 | 6.0 ops/s | file |
-| 0.9.29 (old external backend setup) | 52.0 ms | 501 ms | 0.64 | 11.6 ops/s | PG + Qdrant + Neo4j + Tantivy |
-| **This fork, 0.9.40 + external backends** | **56.6 ms** | 2,065 ms | 0.64 | **9.2 to 18.1 ops/s** | **PG + Qdrant + Neo4j + Tantivy** |
+| Stock 0.9.40 (default file state, BM25 only) | 651.2 ms | 3,422.7 ms | 4,432.5 ms | 909.9 ms | file state |
+| 0.9.29 (old external backend setup) | 52.0 ms | 501.1 ms | 3,449.7 ms | 187.3 ms | PG + Qdrant + Neo4j + Tantivy |
+| **This fork, typical run** | **56.6 ms** | 2,065.7 ms | 2,341.4 ms | 533.9 ms | PG + Qdrant + Neo4j + Tantivy |
+| **This fork, clean idle run** | **56.4 ms** | **59.9 ms** | **61.0 ms** | **55.9 ms** | PG + Qdrant + Neo4j + Tantivy |
 
-This fork is about **11.5x faster on search p50** and **1.5x to 3x faster under stress** than stock 0.9.40, with the same recall as the old setup. Observe latency depends on remote LLM compression and varies by time of day, so it is not a fair storage comparison.
+p95 is sensitive to host contention, background graph migration and the query embedding cache. On an idle host with the cache warm, this fork holds p95 under 60 ms.
+
+### Stress and capture throughput
+
+| Build | Observe x100 p50 | Observe x100 total | Stress throughput | Stress p50 | Stress p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stock 0.9.40 (file state) | 62.4 ms | 55.5 s | 6.0 ops/s | 1,614.6 ms | 3,969.8 ms |
+| 0.9.29 (external backends) | 133.9 ms | **19.8 s** | 11.6 ops/s | 666.9 ms | 2,495.5 ms |
+| **This fork (external backends)** | LLM bound | LLM bound | **9.2 to 18.1 ops/s** | 441.7 to 1,747.8 ms | 1,491.9 to 1,940.8 ms |
+
+Observe latency is dominated by remote LLM compression and varies by time of day, so it is not a fair storage comparison. Stress runs mix observes and searches on 10 threads.
+
+### Recall quality
+
+| Build | recall@5 | MRR | Why |
+| --- | ---: | ---: | --- |
+| Stock 0.9.40 (file state) | **0.96** | **0.86** | In memory BM25 reads the full corpus |
+| 0.9.29 (external backends) | 0.64 | 0.54 | Tantivy holds 20,000 docs, Qdrant 39,757 vectors |
+| **This fork (external backends)** | 0.64 | 0.475 | Same external indexes as 0.9.29 |
+
+The file state build wins exact query recall because it indexes every observation in memory. The tradeoff is 11.5x slower search p50 and half the stress throughput on the full corpus.
+
+### Smaller scale and operational costs (102k observation staging run)
+
+Measured on a 102,160 observation import on the same host, before the full corpus rollout:
+
+| Metric | Stock 0.9.40 file state | 0.9.29 live external backends |
+| --- | ---: | ---: |
+| Search p50 / p95 | **52.7 ms** / 394.0 ms | 449.7 ms / 482.9 ms |
+| Observe x100 p50 / p95 | **10.1 ms** / 13.4 ms | 1,291.1 ms / 3,015.8 ms |
+| Stress 10 threads | **24.0 ops/s** | 0.9 ops/s |
+| Worker RSS | **151 MB** | ~19 GB |
+| Backup size / time | **8.32 MiB / 14 s** | ~1.6 GB for external DBs |
+| Restore / crash recovery | **0.3 s / 4 s** | slower, per database |
+| Import 102k observations | 82.3 s | not comparable |
+| Observation ID parity after backup and restore | 15,623 / 15,623 matched | not comparable |
+
+This is why the choice changed with scale: file state wins at 102k observations, external backends win once the corpus reaches around a million observations.
+
+### Other agent memory systems (published numbers, not measured here)
+
+These tables collect published results from other projects. They are **not** comparable to the tables above: different datasets, answer models, judges, token budgets and harnesses. They are here to show what the wider field reports on its own data.
+
+Vendor self-reported headline scores:
+
+| System | LoCoMo | LongMemEval-S | Tokens/query | Retrieval latency | Ingest | Models / judge |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| Mem0 Platform v3 | 92.5% | 94.4% | 6,956 / 6,787 | 0.88s / 1.09s p50 | ~1.0s p50 | GPT-5 / GPT-5 |
+| Zep / Graphiti | 94.7% | 90.2% | 5,760 / 4,408 | 87 / 104 ms p50, 155 / 162 ms p95 | 3.65s / turn (third party) | GPT-5.4 / GPT-5.4 |
+| Supermemory | 93.0% | 94.0% | 4,760 / 5,012 | 193 / 488 ms p50, 269 / 669 ms p95 | not published | Claude Sonnet 5.5 / GPT-4o |
+| Hindsight (AMB) | 92.0% | 94.6% | 36,235 / 43,625 | 964 / 675 ms mean | 1.21 / 2.66s per doc | Gemini 3.1 Pro / Gemini 2.5 Flash-Lite |
+| Honcho | 89.9% | 90.4% | 16,204 (LME-S) | not published | ~30.3s / conversation | Haiku 4.5 / GPT-4o |
+| Cognee | 91.3% (1,762 Q) | not published | 32,532 (shared harness) | ~674 ms mean (leaderboard) | 15.25s / doc (leaderboard) | GPT-5-mini / GPT-5.1 |
+| MemMachine | 91.69% | 93.0% | ~5,160 / 19,580 | not published | not published | GPT-4.1-mini / GPT-4o-mini |
+
+Shared harness, OmniMemEval (LongMemEval-S, 500 questions, `gpt-4.1-mini` answers, `gpt-4o-mini` judge; run by MemTensor, maker of MemOS):
+
+| Backend | LME-S overall | Context tokens (LME-S) | LoCoMo | BEAM 100K | BEAM 10M |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mem0 (cloud) | 56.00 | 856 | 77.68 | 70.41 | 43.33 |
+| Zep / Graphiti (self hosted) | 79.80 | 117,106 | 63.83 | 68.70 | 56.11 |
+| Letta (cloud) | 77.67 | 49,431 | 77.12 | 69.22 | 52.30 |
+| Hindsight (self hosted) | 72.20 | 29,755 | 81.99 | 70.22 | 59.75 |
+| Cognee (self hosted) | 51.80 | 10,305 | 83.48 | 59.30 | 56.02 |
+| MemOS (cloud, harness owner) | 89.20 | 4,151 | 90.65 | 66.87 | 56.75 |
+| Maasv (self hosted) | 91.20 | 3,999 | 87.73 | 76.38 | 65.09 |
+
+Independent head-to-head, Hamza Shabbir 2026 (one LoCoMo conversation, 419 turns, 92 answerable + 28 adversarial probes, top-10 chunks, shared `gpt-4o-mini` T=0):
+
+| System | Recall (judge) | Recall (strict) | Search p50 | Memory tokens | Ingest / turn |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| GoodMem (vendor config) | 57.6% | 54.3% | 754 ms | 504 | 0.28 s |
+| Letta 0.11.7 | 52.2% | 47.8% | 318 ms | 503 | 0.37 s |
+| Mem0 2.1.0 | 50.0% | 46.7% | **38 ms** | 353 | 1.52 s |
+| LangMem 0.0.30 | 45.7% | 43.5% | 68 ms | 884 | 4.15 s |
+| Zep / Graphiti 0.30.2 | 37.0% | 32.6% | 163 ms | 212 | 3.65 s |
+
+Read these with care. Vendor claims cluster around 89 to 95 percent, the shared harness spreads them from 52 to 91 percent, and the fixed-answerer head-to-head puts them at 37 to 58 percent. A [Counterparts audit](https://counterparts.ai/benchmarks/locomo/) found 99 of 1,540 LoCoMo gold answers wrong (6.4 percent) plus 57 citation-only errors, and the original scorer crashes on 444 of 446 category-5 adversarial items, so many published scores exclude them. Answer model, judge prompt, token budget and dataset filter dominate the differences. Sources: [Mem0 research](https://mem0.ai/research), [Zep benchmarks](https://www.getzep.com/research/memory-benchmarks), [Supermemory research](https://supermemory.ai/research/longmembench), [agentmemorybenchmark.ai](https://agentmemorybenchmark.ai/), [OmniMemEval results](https://github.com/MemTensor/OmniMemEval/blob/main/docs/user_memory/results.md), [Shabbir 2026](https://hamzashabbir.dev/article/agent-memory-mem0-vs-letta-vs-zep-vs-langmem-benchmark-2026), [Counterparts audit](https://counterparts.ai/benchmarks/locomo/).
 
 Verification: `npm run typecheck` clean, `npm run build` clean, `npm test` passes 7,582 tests (18 skipped, tunnel paused if one is running).
 
 ## Architecture
+
+Split type (client machine plus a separate server, our setup). The client reaches the server only through a key based SSH tunnel, and server ports stay on localhost.
 
 ```mermaid
 flowchart LR
@@ -41,14 +123,16 @@ flowchart LR
     App["OpenCode or any MCP client"]
     Plugin["V2 capture plugin"]
     MCP["Standalone MCP"]
-    Tunnel["Optional SSH tunnel"]
+    Tunnel["SSH tunnel (key based)"]
+    Key["Optional disk encryption key"]
   end
-  subgraph Server["AgentMemory host (localhost only)"]
+  subgraph Server["Server host (localhost only)"]
     Worker["agentmemory 0.9.40 worker\nREST 3111 / viewer 4113 / engine 49134"]
     PG["PostgreSQL\nKV and sessions"]
     QD["Qdrant\n3072 dim vectors"]
     Neo["Neo4j\ngraph nodes and edges"]
     Tan["Tantivy\nlexical index"]
+    LUKS["Encrypted volume"]
   end
   App --> Plugin --> Tunnel --> Worker
   App --> MCP --> Tunnel
@@ -56,7 +140,33 @@ flowchart LR
   Worker --> QD
   Worker --> Neo
   Worker --> Tan
+  PG & QD & Neo & Tan --> LUKS
+  Key -.-> LUKS
 ```
+
+Standalone local type (everything on one machine). No tunnel, no remote host, no encrypted volume required unless you want one. All services bind to localhost and the MCP client talks directly to port 3111.
+
+```mermaid
+flowchart LR
+  subgraph Machine["Single local machine (localhost only)"]
+    App["OpenCode or any MCP client"]
+    Plugin["V2 capture plugin"]
+    MCP["Standalone MCP"]
+    Worker["agentmemory 0.9.40 worker\nREST 3111 / viewer 4113 / engine 49134"]
+    PG["PostgreSQL\nKV and sessions"]
+    QD["Qdrant\n3072 dim vectors"]
+    Neo["Neo4j\ngraph nodes and edges"]
+    Tan["Tantivy\nlexical index"]
+  end
+  App --> Plugin --> Worker
+  App --> MCP --> Worker
+  Worker --> PG
+  Worker --> QD
+  Worker --> Neo
+  Worker --> Tan
+```
+
+Both types use the same `.env` switches and the same worker build. See [docs/fork-install.md](docs/fork-install.md) for the full setup, including a localhost database compose file that works for either type.
 
 ## What you need
 
