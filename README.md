@@ -193,7 +193,7 @@ Then check `GET /agentmemory/graph/index` until `ready` is true. See the [operat
 
 ## MCP surface
 
-This fork exposes the same upstream tool set: 54 MCP tools, 6 resources and 3 prompts when `AGENTMEMORY_TOOLS=all`. The standalone MCP server at `dist/standalone.mjs` talks to the local endpoint `http://localhost:3111` using `AGENTMEMORY_SECRET` from the client config file. Set `AGENTMEMORY_TOOLS=core` if you want a smaller tool list.
+This fork exposes the same upstream tool set: 54 tools, 6 resources and 3 prompts, or 54 MCP tools in total, plus 18 skills when `AGENTMEMORY_TOOLS=all`. The standalone MCP server at `dist/standalone.mjs` talks to the local endpoint `http://localhost:3111` using `AGENTMEMORY_SECRET` from the client config file. Set `AGENTMEMORY_TOOLS=core` if you want a smaller tool list.
 
 ## Quick start on this deployment
 

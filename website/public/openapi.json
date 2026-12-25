@@ -754,8 +754,8 @@
     "/agentmemory/audit": {
       "get": {
         "operationId": "getAudit",
-        "summary": "Audit trail",
-        "description": "Audit trail. Handled by the iii function `api::audit`, which calls `mem::audit-query`. Requires the bearer secret.",
+        "summary": "GET /agentmemory/audit",
+        "description": "GET /agentmemory/audit. Handled by the iii function `api::audit`, which calls `mem::audit-query`. Requires the bearer secret.",
         "tags": [
           "audit"
         ],
@@ -1082,8 +1082,8 @@
     "/agentmemory/capture": {
       "get": {
         "operationId": "getCapture",
-        "summary": "Capture inbox, dead letters and offline spool",
-        "description": "Capture inbox, dead letters and offline spool. Handled by the iii function `api::capture`, which calls `mem::capture-list`. Requires the bearer secret.",
+        "summary": "GET /agentmemory/capture",
+        "description": "GET /agentmemory/capture. Handled by the iii function `api::capture`, which calls `mem::capture-list`. Requires the bearer secret.",
         "tags": [
           "capture"
         ],
@@ -1142,8 +1142,8 @@
     "/agentmemory/capture/drain": {
       "post": {
         "operationId": "postCaptureDrain",
-        "summary": "Send the local offline spool now",
-        "description": "Send the local offline spool now. Handled by the iii function `api::capture-drain`, which calls `mem::capture-drain`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/capture/drain",
+        "description": "POST /agentmemory/capture/drain. Handled by the iii function `api::capture-drain`, which calls `mem::capture-drain`. Requires the bearer secret.",
         "tags": [
           "capture"
         ],
@@ -1194,8 +1194,8 @@
     "/agentmemory/capture/retry": {
       "post": {
         "operationId": "postCaptureRetry",
-        "summary": "Retry dead-letter captures",
-        "description": "Retry dead-letter captures. Handled by the iii function `api::capture-retry`, which calls `mem::capture-retry`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/capture/retry",
+        "description": "POST /agentmemory/capture/retry. Handled by the iii function `api::capture-retry`, which calls `mem::capture-retry`. Requires the bearer secret.",
         "tags": [
           "capture"
         ],
@@ -2354,8 +2354,8 @@
     "/agentmemory/context": {
       "post": {
         "operationId": "postContext",
-        "summary": "Generate context",
-        "description": "Generate context. Handled by the iii function `api::context`, which calls `mem::context`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/context",
+        "description": "POST /agentmemory/context. Handled by the iii function `api::context`, which calls `mem::context`. Requires the bearer secret.",
         "tags": [
           "context"
         ],
@@ -2908,8 +2908,8 @@
     "/agentmemory/enrich": {
       "post": {
         "operationId": "postEnrich",
-        "summary": "File context + memories + bugs",
-        "description": "File context + memories + bugs. Handled by the iii function `api::enrich`, which calls `mem::enrich`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/enrich",
+        "description": "POST /agentmemory/enrich. Handled by the iii function `api::enrich`, which calls `mem::enrich`. Requires the bearer secret.",
         "tags": [
           "enrich"
         ],
@@ -3185,8 +3185,8 @@
     "/agentmemory/export": {
       "get": {
         "operationId": "getExport",
-        "summary": "Export selected personal collections with paging for large stores",
-        "description": "Export selected personal collections with paging for large stores. Handled by the iii function `api::export`, which calls `mem::export`. Requires the bearer secret.",
+        "summary": "GET /agentmemory/export",
+        "description": "GET /agentmemory/export. Handled by the iii function `api::export`, which calls `mem::export`. Requires the bearer secret.",
         "tags": [
           "export"
         ],
@@ -3786,8 +3786,8 @@
     "/agentmemory/forget": {
       "post": {
         "operationId": "postForget",
-        "summary": "Delete observations",
-        "description": "Delete observations. Handled by the iii function `api::forget`, which calls `mem::forget`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/forget",
+        "description": "POST /agentmemory/forget. Handled by the iii function `api::forget`, which calls `mem::forget`. Requires the bearer secret.",
         "tags": [
           "forget"
         ],
@@ -4281,8 +4281,8 @@
     "/agentmemory/graph/compact": {
       "post": {
         "operationId": "postGraphCompact",
-        "summary": "Trim oversized graph provenance",
-        "description": "Trim oversized graph provenance. Handled by the iii function `api::graph-compact`, which calls `mem::graph-compact`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/graph/compact",
+        "description": "POST /agentmemory/graph/compact. Handled by the iii function `api::graph-compact`, which calls `mem::graph-compact`. Requires the bearer secret.",
         "tags": [
           "graph"
         ],
@@ -4934,8 +4934,8 @@
     "/agentmemory/graph/query": {
       "post": {
         "operationId": "postGraphQuery",
-        "summary": "Knowledge graph query",
-        "description": "Knowledge graph query. Handled by the iii function `api::graph-query`, which calls `mem::graph-query`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/graph/query",
+        "description": "POST /agentmemory/graph/query. Handled by the iii function `api::graph-query`, which calls `mem::graph-query`. Requires the bearer secret.",
         "tags": [
           "graph"
         ],
@@ -5028,8 +5028,8 @@
     "/agentmemory/graph/reset": {
       "post": {
         "operationId": "postGraphReset",
-        "summary": "Start an empty graph generation; retain observations and memories",
-        "description": "Start an empty graph generation; retain observations and memories. Handled by the iii function `api::graph-reset`, which calls `mem::graph-reset`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/graph/reset",
+        "description": "POST /agentmemory/graph/reset. Handled by the iii function `api::graph-reset`, which calls `mem::graph-reset`. Requires the bearer secret.",
         "tags": [
           "graph"
         ],
@@ -5214,8 +5214,8 @@
     "/agentmemory/health": {
       "get": {
         "operationId": "getHealth",
-        "summary": "Authenticated health status and function metrics",
-        "description": "Authenticated health status and function metrics. Handled by the iii function `api::health`. Requires the bearer secret.",
+        "summary": "GET /agentmemory/health",
+        "description": "GET /agentmemory/health. Handled by the iii function `api::health`. Requires the bearer secret.",
         "tags": [
           "health"
         ],
@@ -5266,8 +5266,8 @@
     "/agentmemory/import": {
       "post": {
         "operationId": "postImport",
-        "summary": "Import a versioned AgentMemory JSON export",
-        "description": "Import a versioned AgentMemory JSON export. Handled by the iii function `api::import`, which calls `mem::import`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/import",
+        "description": "POST /agentmemory/import. Handled by the iii function `api::import`, which calls `mem::import`. Requires the bearer secret.",
         "tags": [
           "import"
         ],
@@ -6325,8 +6325,8 @@
     "/agentmemory/livez": {
       "get": {
         "operationId": "getLivez",
-        "summary": "Public liveness probe (does not check storage or providers)",
-        "description": "Public liveness probe (does not check storage or providers). Handled by the iii function `api::liveness`. Public: no bearer secret is needed.",
+        "summary": "GET /agentmemory/livez",
+        "description": "GET /agentmemory/livez. Handled by the iii function `api::liveness`. Public: no bearer secret is needed.",
         "tags": [
           "livez"
         ],
@@ -8155,8 +8155,8 @@
     "/agentmemory/observe": {
       "post": {
         "operationId": "postObserve",
-        "summary": "Capture observation",
-        "description": "Capture observation. Handled by the iii function `api::observe`, which calls `mem::capture`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/observe",
+        "description": "POST /agentmemory/observe. Handled by the iii function `api::observe`, which calls `mem::capture`. Requires the bearer secret.",
         "tags": [
           "observe"
         ],
@@ -8552,8 +8552,8 @@
     "/agentmemory/profile": {
       "get": {
         "operationId": "getProfile",
-        "summary": "Project profile",
-        "description": "Project profile. Handled by the iii function `api::profile`, which calls `mem::profile`. Requires the bearer secret.",
+        "summary": "GET /agentmemory/profile",
+        "description": "GET /agentmemory/profile. Handled by the iii function `api::profile`, which calls `mem::profile`. Requires the bearer secret.",
         "tags": [
           "profile"
         ],
@@ -8835,8 +8835,8 @@
     "/agentmemory/remember": {
       "post": {
         "operationId": "postRemember",
-        "summary": "Save to long-term memory",
-        "description": "Save to long-term memory. Handled by the iii function `api::remember`, which calls `mem::remember`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/remember",
+        "description": "POST /agentmemory/remember. Handled by the iii function `api::remember`, which calls `mem::remember`. Requires the bearer secret.",
         "tags": [
           "remember"
         ],
@@ -9415,8 +9415,8 @@
     "/agentmemory/search": {
       "post": {
         "operationId": "postSearch",
-        "summary": "Search saved memories and captured activity within a token budget",
-        "description": "Search saved memories and captured activity within a token budget. Handled by the iii function `api::search`, which calls `mem::search`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/search",
+        "description": "POST /agentmemory/search. Handled by the iii function `api::search`, which calls `mem::search`. Requires the bearer secret.",
         "tags": [
           "search"
         ],
@@ -10155,8 +10155,8 @@
     "/agentmemory/session/end": {
       "post": {
         "operationId": "postSessionEnd",
-        "summary": "End session; final: false (per-turn hooks) defers completion until the session is idle",
-        "description": "End session; final: false (per-turn hooks) defers completion until the session is idle. Handled by the iii function `api::session::end`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/session/end",
+        "description": "POST /agentmemory/session/end. Handled by the iii function `api::session::end`. Requires the bearer secret.",
         "tags": [
           "session"
         ],
@@ -10255,8 +10255,8 @@
     "/agentmemory/session/start": {
       "post": {
         "operationId": "postSessionStart",
-        "summary": "Start session + get context",
-        "description": "Start session + get context. Handled by the iii function `api::session::start`, which calls `mem::context`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/session/start",
+        "description": "POST /agentmemory/session/start. Handled by the iii function `api::session::start`, which calls `mem::context`. Requires the bearer secret.",
         "tags": [
           "session"
         ],
@@ -11790,8 +11790,8 @@
     "/agentmemory/smart-search": {
       "post": {
         "operationId": "postSmartSearch",
-        "summary": "Hybrid search",
-        "description": "Hybrid search. Handled by the iii function `api::smart-search`, which calls `mem::smart-search`. Requires the bearer secret.",
+        "summary": "POST /agentmemory/smart-search",
+        "description": "POST /agentmemory/smart-search. Handled by the iii function `api::smart-search`, which calls `mem::smart-search`. Requires the bearer secret.",
         "tags": [
           "smart-search"
         ],
@@ -12128,8 +12128,8 @@
     "/agentmemory/status": {
       "get": {
         "operationId": "getStatus",
-        "summary": "Authenticated diagnostics and fixes (HTML for browsers, JSON otherwise)",
-        "description": "Authenticated diagnostics and fixes (HTML for browsers, JSON otherwise). Handled by the iii function `api::status`. Requires the bearer secret.",
+        "summary": "GET /agentmemory/status",
+        "description": "GET /agentmemory/status. Handled by the iii function `api::status`. Requires the bearer secret.",
         "tags": [
           "status"
         ],
@@ -12380,8 +12380,8 @@
     "/agentmemory/team/share": {
       "post": {
         "operationId": "postTeamShare",
-        "summary": "Share with team",
-        "description": "Share with team. Handled by the iii function `api::team-share`, which calls `mem::team-share`. Requires the bearer secret. The JSON body is forwarded to the function, so it may carry fields beyond the ones listed.",
+        "summary": "POST /agentmemory/team/share",
+        "description": "POST /agentmemory/team/share. Handled by the iii function `api::team-share`, which calls `mem::team-share`. Requires the bearer secret. The JSON body is forwarded to the function, so it may carry fields beyond the ones listed.",
         "tags": [
           "team"
         ],
@@ -12735,8 +12735,8 @@
     "/agentmemory/viewer/snapshot": {
       "get": {
         "operationId": "getViewerSnapshot",
-        "summary": "Everything the viewer shows, in one response",
-        "description": "Everything the viewer shows, in one response. Handled by the iii function `api::viewer-snapshot`. Requires the bearer secret.",
+        "summary": "GET /agentmemory/viewer/snapshot",
+        "description": "GET /agentmemory/viewer/snapshot. Handled by the iii function `api::viewer-snapshot`. Requires the bearer secret.",
         "tags": [
           "viewer"
         ],
@@ -13010,8 +13010,8 @@
     "/agentmemory/workspace": {
       "post": {
         "operationId": "postWorkspace",
-        "summary": "Private or team memory and jobs with a workspace bearer token",
-        "description": "Private or team memory and jobs with a workspace bearer token. Handled by the iii function `api::workspace`, which calls `mem::workspace`. Requires a workspace bearer token provisioned for the calling principal.",
+        "summary": "POST /agentmemory/workspace",
+        "description": "POST /agentmemory/workspace. Handled by the iii function `api::workspace`, which calls `mem::workspace`. Requires a workspace bearer token provisioned for the calling principal.",
         "tags": [
           "workspace"
         ],
@@ -13872,8 +13872,8 @@
       },
       "post": {
         "operationId": "postWorkspaceMcp",
-        "summary": "Workspace MCP using the same token and grants",
-        "description": "Workspace MCP using the same token and grants. Handled by the iii function `mcp::workspace`. Requires a workspace bearer token provisioned for the calling principal. Legacy batches accept only read-only tools. A state-changing tool rejects the entire batch with HTTP 400 before execution. Send it as a single request.",
+        "summary": "POST /agentmemory/workspace/mcp",
+        "description": "POST /agentmemory/workspace/mcp. Handled by the iii function `mcp::workspace`. Requires a workspace bearer token provisioned for the calling principal. Legacy batches accept only read-only tools. A state-changing tool rejects the entire batch with HTTP 400 before execution. Send it as a single request.",
         "tags": [
           "workspace"
         ],
