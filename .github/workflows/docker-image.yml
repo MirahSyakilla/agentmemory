@@ -57,7 +57,7 @@ jobs:
           ref: refs/tags/${{ steps.v.outputs.tag }}
           persist-credentials: false
 
-      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-qemu-action@v4
 
       - uses: docker/setup-buildx-action@v4
 
