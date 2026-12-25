@@ -86,6 +86,14 @@ export class TantivySearchIndex extends SearchIndex {
   private readonly tantivyMaxEntries: number;
   private bulkDepth = 0;
   private dirty = false;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  // Optional debounce for large durable indexes: committing on every single
+  // observation can cost ~1s once the index holds ~1M docs. Default 0 keeps
+  // upstream's immediate-commit semantics.
+  private readonly flushDelayMs = Math.max(
+    0,
+    Number.parseInt(process.env.AGENTMEMORY_TANTIVY_FLUSH_MS || "0", 10) || 0,
+  );
   private closed = false;
 
   constructor(options: TantivySearchIndexOptions) {
@@ -283,6 +291,10 @@ export class TantivySearchIndex extends SearchIndex {
   }
 
   flush(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
     if (!this.dirty) return;
     this.writer.commit();
     this.index.reload();
@@ -291,6 +303,7 @@ export class TantivySearchIndex extends SearchIndex {
 
   close(): void {
     if (this.closed) return;
+    this.flushTimer = null;
     this.flush();
     this.writer.waitMergingThreads();
     this.closed = true;
@@ -320,6 +333,17 @@ export class TantivySearchIndex extends SearchIndex {
 
   private markDirty(): void {
     this.dirty = true;
-    if (this.bulkDepth === 0) this.flush();
+    if (this.bulkDepth !== 0) return;
+    if (this.flushDelayMs > 0) {
+      if (!this.flushTimer) {
+        this.flushTimer = setTimeout(() => {
+          this.flushTimer = null;
+          try { this.flush(); } catch { /* retried on next flush */ }
+        }, this.flushDelayMs);
+        this.flushTimer.unref?.();
+      }
+      return;
+    }
+    this.flush();
   }
 }
