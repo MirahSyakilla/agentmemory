@@ -1,159 +1,127 @@
 # Operating this fork
 
-This guide covers daily checks, backups, graph migration, the viewer numbers, and rollback. It assumes the deployment described in [fork-install.md](fork-install.md).
+This guide covers backups, compression and consolidation, graph migration, the viewer numbers, and common problems. It assumes the setup from [fork-install.md](fork-install.md).
 
-## Daily checks
-
-On the local machine:
+## Health and status
 
 ```bash
-pm2 list
-cat ~/backups/gargee/last-success
-curl -H "Authorization: Bearer $(grep '^AGENTMEMORY_SECRET=' ~/proxmox-stuff/.env_creds | cut -d= -f2)" \
-  http://127.0.0.1:3111/agentmemory/health
+SEC=$(grep '^AGENTMEMORY_SECRET=' ~/.agentmemory/.env | cut -d= -f2)
+curl -H "Authorization: Bearer $SEC" http://127.0.0.1:3111/agentmemory/health
+curl -H "Authorization: Bearer $SEC" http://127.0.0.1:3111/agentmemory/status
 ```
 
-On the server:
+`health` should report `connected` and a closed circuit breaker with no notes. `status.index` shows the real sizes of the external stores when they are active (Tantivy document count and Qdrant vector count) instead of the in memory index size.
+
+The viewer polls health through SSE. If the host is busy, the header can briefly show `live · health quiet`; the staleness threshold is 5 minutes and API calls abort after 90 seconds so a slow store does not hang the page forever.
+
+## Restarting the worker
+
+Compose mode exits after launching its workers, so start it detached rather than under a process supervisor that expects a foreground process:
 
 ```bash
-ssh -i ~/.ssh/id_ed25519 meow@137.23.44.237 '
-  export NVM_DIR=/home/meow/.nvm; . /home/meow/.nvm/nvm.sh; nvm use default >/dev/null
-  pm2 list
-  cat /proc/loadavg
-  df -h /home/meow/secure
-'
+cd /path/to/agentmemory
+set -a; source ~/.agentmemory/.env; set +a
+pkill -f "[a]gentmemory-3111" 2>/dev/null || true
+sleep 3
+rm -f ~/.agentmemory/engine-state.json ~/.agentmemory/iii.pid ~/.agentmemory/worker.pid
+setsid nohup node dist/cli.mjs --tools all > agentmemory.log 2>&1 < /dev/null &
 ```
 
-Keep at least 15 GB free on `/home/meow/secure`. The earlier disk full incidents were fixed by growing the LUKS volume from 20 GB to 59 GB. To grow it, pipe the local key over SSH into `cryptsetup resize --key-file -` and then resize the filesystem. Never store the key on the server.
+Then poll `/agentmemory/health` until it returns 200. If startup fails, check `agentmemory.log` and `~/.agentmemory/compose-3111.log`. Common causes are a stopped database, a wrong password in `.env`, or stale `engine-state.json` from an unclean shutdown.
 
 ## Backups
 
-`~/backup-gargee.sh` runs daily from local pm2 (`backup-gargee`). It calls `~/services/backup-db.sh` on the server, which stages:
+Your durable state lives in four places, so back up all four:
 
-* PostgreSQL dump (`pg_dump`, zstd compressed)
-* Qdrant snapshots for each collection
-* Neo4j dump (`neo4j-admin database dump`, requires stopping Neo4j briefly, restarted via a trap)
-* Configs, including `/home/meow/.agentmemory/.env`
+| Store | What to back up |
+| --- | --- |
+| PostgreSQL | `pg_dump -U agentmemory -d agentmemory` |
+| Qdrant | collection snapshots via `POST /collections/agentmemory_vectors/snapshots` |
+| Neo4j | `neo4j-admin database dump neo4j` (requires stopping the database in Community edition) |
+| Tantivy and blobs | the `AGENTMEMORY_TANTIVY_PATH` and `AGENTMEMORY_BLOB_ROOT` directories |
+| Config | `~/.agentmemory/.env` and the worker config |
 
-Then the local script rsyncs the staging directory plus `/home/meow/secure/agentmemory-home/` (Tantivy and blobs) into `/home/meow/backups/gargee/<timestamp>/` and keeps 7 days of snapshots.
-
-Run it manually after any config or schema change:
+A simple local backup script:
 
 ```bash
-bash ~/backup-gargee.sh
+#!/bin/bash
+set -euo pipefail
+SEC=$(grep '^AGENTMEMORY_SECRET=' ~/.agentmemory/.env | cut -d= -f2)
+DEST=~/backups/agentmemory/$(date +%Y%m%d_%H%M%S)
+mkdir -p "$DEST"
+
+PGPASSWORD=CHANGE_PG_PASSWORD pg_dump -h 127.0.0.1 -U agentmemory -d agentmemory \
+  | zstd -19 -q -o "$DEST/pg.sql.zst"
+
+curl -s -X POST -H "api-key: CHANGE_QDRANT_KEY" \
+  http://127.0.0.1:6333/collections/agentmemory_vectors/snapshots
+
+docker compose exec -T neo4j neo4j-admin database dump neo4j --to-stdout \
+  | zstd -19 -q -o "$DEST/neo4j.dump.zst"
+
+tar -C ~/.agentmemory -cf - tantivy blobs .env \
+  | zstd -19 -q -o "$DEST/files.tar.zst"
+
+find ~/backups/agentmemory -maxdepth 1 -type d -mtime +7 -exec rm -rf {} +
 ```
 
-A successful run prints `REMOTE_BACKUP_OK`, the snapshot size, and `LOCAL_BACKUP_OK`, and updates `last-success`.
+Adjust paths and credentials to your setup, and copy the archive off the host. If you use Neo4j Community, stop and restart it around the dump.
 
 ## Compression, summarization and consolidation
 
-Here is what actually runs with the current env:
-
 | Stage | Setting | Behavior |
 | --- | --- | --- |
-| Capture | always | `buildSyntheticCompression` writes a searchable record using local string rules, no LLM |
-| Auto compression | `AGENTMEMORY_AUTO_COMPRESS=true`, concurrency 2 | One LLM call per observation via `opencode-go/beam-contributor#max`, XML validated, replaces the synthetic record |
-| Summarization | on session stop | Chunks sessions at 400 observations, calls Gemini or OpenCode Go, stores a `SessionSummary` |
+| Capture | always | `buildSyntheticCompression` writes a searchable record using local string rules and records `rawTokens` measured from the raw payload. No LLM is called |
+| Auto compression | `AGENTMEMORY_AUTO_COMPRESS=true`, concurrency 2 | One LLM call per observation, bounded by `AGENTMEMORY_AUTO_COMPRESS_CONCURRENCY`, XML validated and scored, replaces the synthetic record |
+| Summarization | on session stop | Chunks sessions (400 observations per chunk by default) and stores a `SessionSummary` |
 | Consolidation | enabled by the LLM provider | `mem::consolidate-pipeline` every 2 hours, merges summaries into semantic facts and procedural memories, decays strength after 30 days |
-| Graph extraction | `GRAPH_EXTRACTION_ENABLED=true` | Files, concepts and relations extracted into Neo4j, with optional LLM typed relations |
+| Graph extraction | `GRAPH_EXTRACTION_ENABLED=true` | Extracts files, concepts and relations into Neo4j, with optional LLM typed relations |
 
-If you disable `AGENTMEMORY_AUTO_COMPRESS`, capture gets much faster and cheaper, but search quality drops because records stay synthetic with empty facts and concepts. With `AGENTMEMORY_AUTO_COMPRESS=true` and no LLM provider, each pending compression calls `NoopProvider`, gets an empty string, fails XML parsing, and keeps the synthetic record. There is no local LLM fallback.
+"No LLM" does not mean a local model runs on your CPU. It means `NoopProvider` returns empty strings: summarization returns `no_provider`, auto consolidation is not scheduled, and auto compression fails XML parsing and keeps the synthetic record. The only local model in upstream 0.9.40 is the optional `EMBEDDING_PROVIDER=local` sentence embedder (Xenova/all-MiniLM-L6-v2 via ONNX), which is separate from chat compression.
 
-`AGENTMEMORY_AUTO_COMPRESS_CONCURRENCY` is a fork alias that takes precedence over `AGENTMEMORY_COMPRESS_CONCURRENCY`. Set it to 2 to keep background compression from saturating the remote inference endpoint.
+## Graph index migration
 
-## Graph index and the Graph tab
-
-The Graph tab needs two conditions:
-
-1. `GRAPH_EXTRACTION_ENABLED=true` in `/home/meow/.agentmemory/.env`.
-2. A graph index in `ready` state, reported by `GET /agentmemory/graph/index`.
-
-Upstream 0.9.40 requires an explicit migration for stores created by older versions. If the viewer says "Graph index is unavailable" or the status endpoint returns `state: "needs-migration"`, run migration during an idle window:
+The Graph tab needs `GRAPH_EXTRACTION_ENABLED=true` and a ready graph index. On a store created by an older version, upstream 0.9.40 requires an explicit migration:
 
 ```bash
 SEC=$(grep '^AGENTMEMORY_SECRET=' ~/.agentmemory/.env | cut -d= -f2)
 
-curl -s -H "Authorization: Bearer $SEC" http://127.0.0.1:3111/agentmemory/graph/index
-curl -s -X POST -H "Authorization: Bearer $SEC" \
-  -H "Content-Type: application/json" \
+curl -H "Authorization: Bearer $SEC" http://127.0.0.1:3111/agentmemory/graph/index
+curl -X POST -H "Authorization: Bearer $SEC" -H "Content-Type: application/json" \
   -d '{"allowLegacyScan": true}' \
   http://127.0.0.1:3111/agentmemory/graph/index/migrate
 ```
 
-Check status again until `ready` is true. Legacy graph scope discovery reads complete graph scopes, so run it only when the host is idle. If it stops partway, `POST /agentmemory/graph/index/resume` with `{"allowLegacyScan": true}` continues the job.
+Run it during an idle window, since discovery reads complete legacy graph scopes. While it runs, the viewer polls `/agentmemory/graph/index` every 10 seconds and shows the stage ("Discovering records…" or "Building graph index…"), a progress bar, processed versus total records, node and edge counts, and an ETA. If interrupted, resume with `POST /agentmemory/graph/index/resume` and `{"allowLegacyScan": true}`. Once `ready` is true, check `GET /agentmemory/graph/stats`.
 
-While migration is active, the fork viewer polls `/agentmemory/graph/index` every 10 seconds and displays the stage ("Discovering records…" or "Building graph index…"), a progress bar with processed versus total records, node and edge counts, and an ETA derived from recent progress. It does not block the rest of the viewer.
-
-This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j graph nodes, edges and history keys. Without that method, `StateKV.rawListKeys` would query the empty file state worker and find no graph records.
+This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j graph nodes, edges and history keys, plus a short TTL graph generation cache for external backends to reduce Neo4j round trips.
 
 ## Understanding the Overview numbers
 
-**Memories 1,581 (1,611 incl. older versions) vs Observations 903,762**
+**Memories vs Observations**
 
-These are different kinds of records. `Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. 1,581 long term memories distilled from 903,762 observations across 1,703 sessions is normal for this corpus, especially because consolidation only started producing rows after the LLM provider was enabled. There is no missing data just because the memory count is smaller than the observation count.
+`Memory` rows are long term notes written by `mem::remember` or distilled by consolidation, with version chains (latest plus older versions). Observation rows are raw capture events compressed per tool use or prompt. It is normal for long term memories to be far fewer than observations.
 
-**Context saved near 100 percent (upper bound)**
+**Context saved**
 
-The viewer calls `GET /agentmemory/context-estimate`, which computes over **all sessions and all observations** in the store. Each new observation records `rawTokens` at capture time (raw payload character count divided by 4, before source truncation and compression). The endpoint samples up to 5,000 stored observations, averages their measured `rawTokens`, and falls back to stored JSON size for legacy records without a measurement. With a 2,000 token injection budget per session it reports `full - injected` as saved, capped at 99.9 percent and shown to one decimal. It is a whole corpus upper bound, not a measured single conversation saving or your actual API bill. There is no env knob to change the factor; it comes from measured capture data. The tooltip says the same.
+`GET /agentmemory/context-estimate` computes over all sessions and all observations. Average tokens per observation is measured from `rawTokens`, recorded at capture time from the raw payload before source truncation and compression (characters divided by 4), with stored JSON size as fallback for older records. It applies a 2,000 token injection budget per session, reports `full - injected`, caps at 99.9 percent and shows one decimal. Because it assumes replaying the entire historical corpus in one prompt, it is a **whole corpus upper bound**, not a measured single conversation saving or an actual API bill.
 
 **Cost saved**
 
-The cell to the right of Context saved multiplies the same whole corpus saved tokens by input price per million tokens: GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). It scales with the measured `tokensPerObservation` and updates as more measured observations accumulate. It ignores cached input discounts and Astra's long context surcharge above 272k tokens.
+Multiplies the same saved tokens by input price per million tokens (`model pricing*token per million`): GPT 6.3 Astra $8, Google 4 Carbon $4, Claude Opus 5.6 $4, DeepSeek v4.1 Flash Latest $0.15 (off peak). Excludes cached input discounts and long context surcharges.
 
 **Memory activity**
 
-A multi line chart (orange for Memories saved, cyan for Sessions started) that defaults to All Time. It fetches `GET /agentmemory/activity-series?range=0|7|30` computed over all sessions and all memories on the server, zero filling every bucket. All Time spans the whole corpus by month (or year for spans over four years, daily for short spans), and 7D or 30D always show exactly 7 or 30 daily points including zero days. Top projects uses the same whole corpus range.
-
-The Health page Search index card shows the real sizes of the external stores (Tantivy documents and Qdrant vectors) when they are active. Because Qdrant holds its own durable vectors, the in memory vector checkpoint is disabled on this fork, so a fresh boot does not show a "Persisted vector checkpoint is unavailable" error, and the unindexed observation scan against the empty in memory index is skipped so no false "observations are not in the search index" warning appears. Viewer health staleness is 5 minutes and API calls time out after 25 seconds.
-
-## Restarting the server side service
-
-Always unlock and mount `/home/meow/secure` first after a reboot. Then:
-
-```bash
-ssh -i ~/.ssh/id_ed25519 meow@137.23.44.237 'bash /home/meow/services/start-agentmemory.sh'
-```
-
-Do not run the 0.9.40 worker under pm2. Compose mode exits after spawning workers, so pm2 would mark it errored and could kill the child processes. The start script uses `setsid nohup` and waits for `/agentmemory/health` to return 200.
-
-If the worker fails to become ready, inspect `/home/meow/ext0940/ext0940.log` and `~/.agentmemory/compose-3111.log`. Common causes:
-
-* Wrong or missing database password in `.env`.
-* Database service stopped (`pm2 list` on the server).
-* Startup under heavy load exceeded the ready timeout. `AGENTMEMORY_READY_TIMEOUT_MS=900000` is set for this reason.
-* Stale `engine-state.json` from a previous run. The start script removes it before launching.
-
-## Rollback to 0.9.29
-
-The old 0.9.29 databases were never modified during the 0.9.40 cutover, and the imported 0.9.40 file state at `/home/meow/secure/agentmemory0940` is kept as a standby. To roll back:
-
-```bash
-ssh -i ~/.ssh/id_ed25519 meow@137.23.44.237 '
-  cd /home/meow/ext0940
-  timeout 60 /home/meow/.nvm/versions/node/v26.13.0/bin/node dist/cli.mjs stop || true
-  pkill -f "[a]gentmemory-3111" || true
-  sleep 3
-  cp ~/services/.09429.env ~/.agentmemory/.env
-  chmod 600 ~/.agentmemory/.env
-  rm -f ~/.agentmemory/engine-state.json ~/.agentmemory/iii.pid ~/.agentmemory/worker.pid
-'
-ssh -i ~/.ssh/id_ed25519 meow@137.23.44.237 '
-  export NVM_DIR=/home/meow/.nvm; . /home/meow/.nvm/nvm.sh; nvm use default >/dev/null
-  pm2 start agentmemory
-'
-```
-
-On the local machine, restore the custom capture plugin from `~/.config/opencode/plugins/agentmemory/index.ts.custom.bak` and restart the OpenCode service.
+A multi line chart (orange = Memories saved, cyan = Sessions started) computed over the whole corpus by `GET /agentmemory/activity-series?range=0|7|30`. All Time spans the entire history by month (year for spans over four years, daily for short spans). `7D` and `30D` always show exactly 7 or 30 zero filled days. Top projects follows the selected range.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
 | Viewer says "Graph index is unavailable" | Run graph index migrate with `allowLegacyScan: true` as above, and make sure `GRAPH_EXTRACTION_ENABLED=true` |
-| Viewer says "knowledge graph extraction is not enabled" | `GRAPH_EXTRACTION_ENABLED` is missing or false in `.env`, restart the worker |
-| Search p50 jumps from ~55 ms to ~450 ms | The query embedding cache is off or cold, or Gemini embedding latency spiked. Check `AGENTMEMORY_QUERY_EMBEDDING_CACHE=true` and time a Gemini embed call |
-| Observe latency spikes to ~1 s | Usually remote LLM compression latency, not local storage. Check the circuit breaker on `/agentmemory/health` |
-| Neo4j auth fails after restart | Community re-applies `auth.ini`. Run `neo4j-admin dbms set-initial-password` while stopped and update `.env` |
-| Disk full on `/home/meow/secure` | Grow the LUKS volume and filesystem using the local key, then check Tantivy segment merges |
-| `npm test` fails `cli-console` | Pause `tunnel-gargee` during tests so `discoverViewerPort` does not read the live viewer port |
-| `git push origin main` asks for a username | GitHub auth is not configured locally. Run `gh auth login` or set up a credential helper |
+| Viewer says "knowledge graph extraction is not enabled" | `GRAPH_EXTRACTION_ENABLED` is missing or false in `.env`; restart the worker |
+| Health reports "Persisted vector checkpoint is unavailable" | An in memory `VectorIndex` is still wired to `IndexPersistence` while an external vector store is active; use this fork's worker code, which passes `null` when `AGENTMEMORY_VECTOR_BACKEND=qdrant` |
+| Health reports stored observations missing from search index | An external lexical store (Tantivy) is active, so the in memory index scan does not apply; use this fork's status reporter, which skips that scan when `AGENTMEMORY_LEXICAL_BACKEND=tantivy` |
+| Search p50 jumps to ~450 ms | The query embedding cache is off or cold, or the embedding API is slow. Check `AGENTMEMORY_QUERY_EMBEDDING_CACHE=true` |
+| Observe latency spikes | Usually remote LLM compression latency, not local storage. Check the circuit breaker on `/agentmemory/health` |
+| `npm test` fails `cli-console` | Pause any local daemon on 3111 during tests so `discoverViewerPort` does not read a live viewer port |
