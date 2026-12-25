@@ -21,7 +21,7 @@ Guides:
 
 Stock 0.9.40 defaults to a file based state store. On a corpus of about 900k observations, 1,700 sessions and 370k legacy graph records, that default was far too slow for search and stress. Wiring the external databases into 0.9.40 restores the speed of the older external backend setup while keeping the 0.9.40 feature set.
 
-Same host, same 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. All numbers come from saved runs on this corpus.
+Same host, same 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. All numbers come from saved runs on this corpus. These are **preliminary** results taken while the graph index migration is still running. After migration completes we will rerun a shared benchmark and update every table here.
 
 ### Full corpus search latency
 
@@ -110,6 +110,63 @@ Independent head-to-head, Hamza Shabbir 2026 (one LoCoMo conversation, 419 turns
 | Zep / Graphiti 0.30.2 | 37.0% | 32.6% | 163 ms | 212 | 3.65 s |
 
 Read these with care. Vendor claims cluster around 89 to 95 percent, the shared harness spreads them from 52 to 91 percent, and the fixed-answerer head-to-head puts them at 37 to 58 percent. A [Counterparts audit](https://counterparts.ai/benchmarks/locomo/) found 99 of 1,540 LoCoMo gold answers wrong (6.4 percent) plus 57 citation-only errors, and the original scorer crashes on 444 of 446 category-5 adversarial items, so many published scores exclude them. Answer model, judge prompt, token budget and dataset filter dominate the differences. Sources: [Mem0 research](https://mem0.ai/research), [Zep benchmarks](https://www.getzep.com/research/memory-benchmarks), [Supermemory research](https://supermemory.ai/research/longmembench), [agentmemorybenchmark.ai](https://agentmemorybenchmark.ai/), [OmniMemEval results](https://github.com/MemTensor/OmniMemEval/blob/main/docs/user_memory/results.md), [Shabbir 2026](https://hamzashabbir.dev/article/agent-memory-mem0-vs-letta-vs-zep-vs-langmem-benchmark-2026), [Counterparts audit](https://counterparts.ai/benchmarks/locomo/).
+
+### Our current numbers next to published competitor results
+
+Preliminary side by side view. Our rows are measured here; the other rows are published by their authors or by the third-party harnesses above. Different datasets and models, so this is a landscape rather than a controlled test. All rows will be refreshed with a shared head-to-head benchmark once migration finishes.
+
+Search latency:
+
+| System | p50 | p95 | Source |
+| --- | ---: | ---: | --- |
+| **This fork, clean idle** | **56.4 ms** | **59.9 ms** | ours, full corpus 100 queries |
+| Mem0 2.1.0 | **38 ms** | not published | Shabbir 2026, LoCoMo |
+| **This fork, typical during migration** | 56.6 ms | 2,065.7 ms | ours, full corpus 100 queries |
+| LangMem 0.0.30 | 68 ms | not published | Shabbir 2026 |
+| Zep vendor (multi scope) | 87 to 104 ms | 155 to 162 ms | Zep, LoCoMo / LongMemEval-S |
+| Zep / Graphiti 0.30.2 | 163 ms | not published | Shabbir 2026 |
+| Supermemory | 193 to 488 ms | 269 to 669 ms | Supermemory, LoCoMo / LongMemEval-S |
+| Letta 0.11.7 | 318 ms | not published | Shabbir 2026 |
+| Stock 0.9.40 file state | 651.2 ms | 3,422.7 ms | ours, full corpus |
+| GoodMem (vendor config) | 754 ms | not published | Shabbir 2026 |
+
+Context injected per query:
+
+| System | Tokens per query | Source |
+| --- | ---: | --- |
+| Zep / Graphiti (Shabbir) | 212 | Shabbir 2026 |
+| Mem0 2.1.0 (Shabbir) | 353 | Shabbir 2026 |
+| GoodMem / Letta (Shabbir) | 504 / 503 | Shabbir 2026 |
+| LangMem (Shabbir) | 884 | Shabbir 2026 |
+| **This fork (injection budget)** | **2,000** | ours, `tokenBudget` per session |
+| Zep vendor | 4,408 to 5,760 | Zep |
+| Supermemory | 4,760 to 5,012 | Supermemory |
+| Mem0 Platform v3 | 6,787 to 6,956 | Mem0 research |
+| Hindsight (AMB) | 36,235 to 43,625 | agentmemorybenchmark.ai |
+
+Capture and ingest cost:
+
+| System | Ingest per turn | Source |
+| --- | --- | --- |
+| GoodMem | 0.28 s | Shabbir 2026 |
+| **This fork (observe x100 p50)** | **449.6 ms** | ours, clean idle run, LLM auto compression |
+| Letta 0.11.7 | 0.37 s | Shabbir 2026 |
+| Mem0 2.1.0 | 1.52 s | Shabbir 2026 |
+| Zep / Graphiti 0.30.2 | 3.65 s | Shabbir 2026 |
+| LangMem 0.0.30 | 4.15 s | Shabbir 2026 |
+| Hindsight (AMB) | 1.21 to 2.66 s per doc | agentmemorybenchmark.ai |
+
+Recall and accuracy (different datasets and metrics, grouped for reference only):
+
+| System | Score | Dataset / metric |
+| --- | --- | --- |
+| **Stock 0.9.40 file state** | **0.96 recall@5, 0.86 MRR** | ours, 25 curated full corpus queries |
+| **This fork (external backends)** | 0.64 recall@5, 0.475 MRR | ours, 25 curated full corpus queries |
+| Zep / Graphiti (vendor) | 94.7% LoCoMo, 90.2% LongMemEval-S | vendor, GPT-5.4 reader and judge |
+| Mem0 Platform v3 (vendor) | 92.5% LoCoMo, 94.4% LongMemEval-S | vendor, GPT-5 reader and judge |
+| Letta 0.11.7 | 52.2% judge recall | Shabbir 2026, LoCoMo |
+| Mem0 2.1.0 | 50.0% judge recall | Shabbir 2026, LoCoMo |
+| Zep / Graphiti 0.30.2 | 37.0% judge recall | Shabbir 2026, LoCoMo |
 
 Verification: `npm run typecheck` clean, `npm run build` clean, `npm test` passes 7,582 tests (18 skipped, tunnel paused if one is running).
 
