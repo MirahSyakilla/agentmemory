@@ -191,7 +191,11 @@ curl -X POST -H "Authorization: Bearer $AGENTMEMORY_SECRET" \
   http://127.0.0.1:3111/agentmemory/graph/index/migrate
 ```
 
-While a migration runs, the fork viewer polls `/agentmemory/graph/index` every 10 seconds and shows a stage label ("Discovering records…" or "Building graph index…"), a progress bar, processed versus total records, node and edge counts, and an ETA based on recent progress. Check `GET /agentmemory/graph/index` until `ready` is true. See the [operations guide](docs/fork-operations.md) for the full procedure.
+While a migration runs, the fork viewer polls `/agentmemory/graph/index` every 10 seconds and shows a stage label ("Discovering records…" or "Building graph index…"), a progress bar, processed versus total records, node and edge counts, and an ETA based on recent progress.
+
+![Graph migration progress in the fork viewer](assets/fork-graph-progress.png)
+
+Check `GET /agentmemory/graph/index` until `ready` is true. See the [operations guide](docs/fork-operations.md) for the full procedure.
 
 ## MCP surface
 
