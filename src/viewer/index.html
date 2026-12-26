@@ -5152,16 +5152,20 @@
       var m = state.graph.migration;
       if (!m) return '';
       var active = m.state === 'discovering' || m.state === 'building';
+      var needsMigration = m.state === 'needs-migration' || m.state === 'unavailable';
       var title = m.state === 'discovering' ? 'Discovering records…'
         : m.state === 'building' ? 'Building graph index…'
         : m.state === 'paused' ? 'Graph index build paused'
-        : m.state === 'ready' ? 'Graph index ready' : 'Checking the graph index';
+        : m.state === 'ready' ? 'Graph index ready'
+        : needsMigration ? 'Graph index needs migration' : 'Checking the graph index';
       var phase = m.phase ? String(m.phase) : '';
       var phaseText = phase
         ? 'Stage: ' + esc(phase.charAt(0).toUpperCase() + phase.slice(1)) + ' records. This runs on the server, you can keep using the rest of the viewer.'
+        : needsMigration
+        ? 'The current graph index has not been built yet. Start migration during an idle window with POST /agentmemory/graph/index/migrate and {"allowLegacyScan": true}. While it is not ready, keyword search, vector search and capture still work.'
         : (active ? 'Working through legacy graph scopes on the server.' : esc(warning || 'Graph index is unavailable.'));
       var pct = m.total > 0 ? Math.min(100, Math.round((m.processed || 0) / m.total * 1000) / 10) : 0;
-      var bar = '<div class="graph-progress-bar' + (active && !m.total ? ' indeterminate' : '') + '"><i style="width:' + (m.total ? pct + '%' : '0') + '"></i></div>';
+      var bar = needsMigration ? '' : '<div class="graph-progress-bar' + (active && !m.total ? ' indeterminate' : '') + '"><i style="width:' + (m.total ? pct + '%' : '0') + '"></i></div>';
       var eta = active && m.total ? graphMigrationEta(m) : '';
       var meta = [];
       if (m.total) meta.push(fmtNum(m.processed || 0) + ' / ' + fmtNum(m.total) + ' records (' + pct + '%)');
