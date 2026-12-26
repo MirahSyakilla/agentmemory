@@ -4,7 +4,13 @@ import type { StateKV } from "../state/kv.js";
 import { KV } from "../state/schema.js";
 import type { CompressedObservation, GraphCoverage } from "../types.js";
 
-export const GRAPH_BATCH_MAX_OBSERVATIONS = 25;
+// Default 25 keeps upstream prompt sizing. Raise with
+// AGENTMEMORY_GRAPH_BATCH_MAX_OBSERVATIONS for fast heuristic-only graph builds
+// on large stores with plenty of RAM.
+export const GRAPH_BATCH_MAX_OBSERVATIONS = Math.min(
+  1000,
+  Math.max(1, Number.parseInt(process.env.AGENTMEMORY_GRAPH_BATCH_MAX_OBSERVATIONS || "25", 10) || 25),
+);
 // About 6k tokens, so a batch and its answer also fit a small local model.
 export const GRAPH_BATCH_MAX_BYTES = 24 * 1024;
 const FIELD_MAX_BYTES = 4 * 1024;
