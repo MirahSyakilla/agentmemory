@@ -381,6 +381,61 @@ export class StateKV {
     return this.rawGetMany<T>(scope, keys, concurrency)
   }
 
+  /** Batched reads across graph KV scopes, used by bulk graph index maintenance. */
+  async batchGet<T = unknown>(entries: Array<{ scope: string; key: string }>): Promise<Array<T | null>> {
+    if (!entries.length) return []
+    const resolvedScopes = new Map<string, string>()
+    for (const entry of entries) {
+      if (!resolvedScopes.has(entry.scope)) resolvedScopes.set(entry.scope, await resolveGraphScope(this, entry.scope))
+    }
+    const resolved = entries.map((entry) => ({ scope: resolvedScopes.get(entry.scope)!, key: entry.key }))
+    for (const scope of new Set(resolved.map((entry) => entry.scope))) await ensureGraphConsistency(this, scope)
+    const out: Array<T | null> = new Array(entries.length).fill(null)
+    const groups = new Map<import('./backend-kv.js').StateKVBackend, Array<{ index: number; scope: string; key: string }>>()
+    const rest: Array<{ index: number; scope: string; key: string }> = []
+    for (let index = 0; index < resolved.length; index++) {
+      const item = { index, ...resolved[index]! }
+      const external = this.externalBackend(item.scope)
+      if (external?.batchGet) {
+        const group = groups.get(external) ?? []
+        group.push(item)
+        groups.set(external, group)
+      } else rest.push(item)
+    }
+    for (const [external, items] of groups) {
+      const values = await external.batchGet!<T>(items.map(({ scope, key }) => ({ scope, key })))
+      for (let i = 0; i < items.length; i++) out[items[i]!.index] = values[i] ?? null
+    }
+    for (const item of rest) out[item.index] = (await this.rawGet<T>(item.scope, item.key)) ?? null
+    return out
+  }
+
+  /** Batched null-as-delete writes across graph KV scopes, used by bulk graph index maintenance. */
+  async batchApply(writes: Array<{ scope: string; key: string; value: unknown | null }>): Promise<void> {
+    if (!writes.length) return
+    const resolvedScopes = new Map<string, string>()
+    for (const write of writes) {
+      if (!resolvedScopes.has(write.scope)) resolvedScopes.set(write.scope, await resolveGraphScope(this, write.scope))
+    }
+    const resolved = writes.map((write) => ({ ...write, scope: resolvedScopes.get(write.scope)! }))
+    for (const scope of new Set(resolved.map((entry) => entry.scope))) await ensureGraphConsistency(this, scope)
+    const groups = new Map<import('./backend-kv.js').StateKVBackend, Array<{ scope: string; key: string; value: unknown | null }>>()
+    const rest: Array<{ scope: string; key: string; value: unknown | null }> = []
+    for (const write of resolved) {
+      const external = this.externalBackend(write.scope)
+      if (external?.batchApply) {
+        const group = groups.get(external) ?? []
+        group.push(write)
+        groups.set(external, group)
+      } else rest.push(write)
+    }
+    for (const [external, items] of groups) await external.batchApply!(items)
+    for (const write of rest) {
+      if (write.value === null) await this.delete(write.scope, write.key)
+      else await this.set(write.scope, write.key, write.value)
+    }
+  }
+
   private async rawGetMany<T = unknown>(
     scope: string,
     keys: string[],

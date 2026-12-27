@@ -123,6 +123,9 @@ export interface StateKVBackend {
   handles(scope: string): boolean;
   get<T = unknown>(scope: string, key: string): Promise<T | null>;
   set<T = unknown>(scope: string, key: string, value: T): Promise<T>;
+  /** Optional batched generic KV reads/writes for bulk graph index maintenance. */
+  batchGet?<T = unknown>(entries: Array<{ scope: string; key: string }>): Promise<Array<T | null>>;
+  batchApply?(writes: Array<{ scope: string; key: string; value: unknown | null }>): Promise<void>;
   claim?<T = unknown>(
     scope: string,
     key: string,

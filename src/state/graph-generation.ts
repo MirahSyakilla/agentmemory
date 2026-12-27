@@ -109,12 +109,21 @@ export async function pinGraphState(kv: StateKV): Promise<StateKV> {
 }
 
 function graphView(kv: StateKV, id: string | null): StateKV {
-  const methods = new Set(["get", "set", "update", "delete", "list", "listKeys", "getMany", "iterate", "listPage"]);
+  const methods = new Set(["get", "set", "update", "delete", "list", "listKeys", "getMany", "batchGet", "batchApply", "iterate", "listPage"]);
   const view = new Proxy(kv, {
     get(target, property, receiver) {
       const value = Reflect.get(target, property, receiver);
       if (typeof property !== "string" || typeof value !== "function" || !methods.has(property)) return value;
       const ctx = { kv: target, generation: id };
+      if (property === "batchGet" || property === "batchApply") {
+        return <T extends { scope: string }>(entries: T[], ...args: unknown[]) => pinned.run(ctx, () => {
+          const physical = entries.map((entry) => {
+            const scope = physicalScope(entry.scope, id);
+            return scope === entry.scope ? entry : { ...entry, scope };
+          });
+          return (value as (entries: T[], ...rest: unknown[]) => unknown).call(target, physical, ...args);
+        });
+      }
       if (property === "iterate") {
         return (scope: string, ...args: unknown[]) => {
           const inner = pinned.run(ctx, () =>

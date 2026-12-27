@@ -186,6 +186,99 @@ export class Neo4jGraphKVBackend implements StateKVBackend {
     }
   }
 
+  async batchGet<T = unknown>(entries: Array<{ scope: string; key: string }>): Promise<Array<T | null>> {
+    if (!entries.length) return [];
+    await this.ensureReady();
+    const out = new Array<T | null>(entries.length).fill(null);
+    const indexByKey = new Map<string, number[]>();
+    const generic: Array<{ scope: string; key: string }> = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const baseScope = baseGraphScope(entry.scope);
+      if (baseScope === KV.graphNodes || baseScope === KV.graphEdges || baseScope === LEGACY_KV_GRAPH_OBSERVATION_INDEX) {
+        out[i] = await this.get<T>(entry.scope, entry.key);
+        continue;
+      }
+      const lookup = `${entry.scope}\u0000${entry.key}`;
+      const existing = indexByKey.get(lookup);
+      if (existing) existing.push(i);
+      else {
+        indexByKey.set(lookup, [i]);
+        generic.push({ scope: entry.scope, key: entry.key });
+      }
+    }
+    if (!generic.length) return out;
+    const session = this.session();
+    try {
+      for (let start = 0; start < generic.length; start += 500) {
+        const chunk = generic.slice(start, start + 500);
+        const res = await session.run(
+          `UNWIND $entries AS entry
+           MATCH (n:AgentMemoryGraphKV {scope: entry.scope, key: entry.key})
+           RETURN entry.scope AS scope, entry.key AS key, n.value AS value`,
+          { entries: chunk },
+        );
+        for (const record of res.records) {
+          const scope = record.get("scope");
+          const key = record.get("key");
+          if (typeof scope !== "string" || typeof key !== "string") continue;
+          const indexes = indexByKey.get(`${scope}\u0000${key}`);
+          if (!indexes) continue;
+          const value = parseValue<T>(record.get("value"));
+          for (const index of indexes) out[index] = value;
+        }
+      }
+    } finally {
+      await session.close();
+    }
+    return out;
+  }
+
+  async batchApply(writes: Array<{ scope: string; key: string; value: unknown | null }>): Promise<void> {
+    if (!writes.length) return;
+    await this.ensureReady();
+    const upserts: Array<{ scope: string; key: string; value: string }> = [];
+    const deletes: Array<{ scope: string; key: string }> = [];
+    const special: Array<{ scope: string; key: string; value: unknown | null }> = [];
+    for (const write of writes) {
+      const baseScope = baseGraphScope(write.scope);
+      if (baseScope === KV.graphNodes || baseScope === KV.graphEdges || baseScope === LEGACY_KV_GRAPH_OBSERVATION_INDEX) {
+        special.push(write);
+        continue;
+      }
+      if (write.value === null) deletes.push({ scope: write.scope, key: write.key });
+      else upserts.push({ scope: write.scope, key: write.key, value: JSON.stringify(write.value) });
+    }
+    for (const write of special) {
+      if (write.value === null) await this.delete(write.scope, write.key);
+      else await this.set(write.scope, write.key, write.value);
+    }
+    if (!upserts.length && !deletes.length) return;
+    const session = this.session();
+    try {
+      await session.executeWrite(async (tx) => {
+        for (let start = 0; start < upserts.length; start += 500) {
+          await tx.run(
+            `UNWIND $rows AS row
+             MERGE (n:AgentMemoryGraphKV {scope: row.scope, key: row.key})
+             SET n.value = row.value, n.updatedAt = datetime()`,
+            { rows: upserts.slice(start, start + 500) },
+          );
+        }
+        for (let start = 0; start < deletes.length; start += 500) {
+          await tx.run(
+            `UNWIND $rows AS row
+             MATCH (n:AgentMemoryGraphKV {scope: row.scope, key: row.key})
+             DELETE n`,
+            { rows: deletes.slice(start, start + 500) },
+          );
+        }
+      });
+    } finally {
+      await session.close();
+    }
+  }
+
   async update<T = unknown>(
     scope: string,
     key: string,

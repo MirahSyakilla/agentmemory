@@ -229,7 +229,18 @@ function storedRecord(format: IndexFormat, projection: Projection | null): Graph
 
 async function planRecord(kv: StateKV, control: GraphRetrievalIndexControl, kind: GraphIndexRecordKind, id: string, input: unknown): Promise<IndexJournal> {
   const writes = new Map<string, unknown>();
-  const read = async <T>(key: string): Promise<T | null> => writes.has(key) ? writes.get(key) as T | null : kv.get<T>(dataScope(control, key), key);
+  const cache = new Map<string, unknown>();
+  const prefetch = async (keys: string[]): Promise<void> => {
+    const missing = [...new Set(keys)].filter((key) => !writes.has(key) && !cache.has(key));
+    if (!missing.length) return;
+    const values = await batchGetGraphIndex(kv, missing.map((key) => ({ scope: dataScope(control, key), key })));
+    for (let i = 0; i < missing.length; i++) cache.set(missing[i]!, values[i] ?? null);
+  };
+  const read = async <T>(key: string): Promise<T | null> => {
+    if (writes.has(key)) return writes.get(key) as T | null;
+    if (!cache.has(key)) await prefetch([key]);
+    return (cache.get(key) ?? null) as T | null;
+  };
   const put = (key: string, value: unknown) => { if (bytes(value) > GRAPH_INDEX_MAX_RECORD_BYTES) throw new GraphIndexError("Graph retrieval index write exceeds record budget"); writes.set(key, value); };
   const key = recordKey(control, kind, id);
   const before = await read<GraphRetrievalIndexRecord>(key);
@@ -284,6 +295,26 @@ async function planRecord(kv: StateKV, control: GraphRetrievalIndexControl, kind
     }
   };
   const oldPostings = new Set(before ? storedPostings(control, kind, before) : []), newPostings = new Set(after?.postings ?? []);
+  const changedPostings = new Set([...oldPostings, ...newPostings]);
+  await prefetch([...changedPostings].flatMap((posting) => [
+    rootKey(control, posting),
+    entryKey(control, posting, memberId),
+  ]));
+  const followup: string[] = [];
+  for (const posting of changedPostings) {
+    const root = cache.get(rootKey(control, posting)) as PostingRoot | null | undefined;
+    if (root && typeof root === "object" && typeof root.head === "string" && root.head) {
+      followup.push(entryKey(control, posting, root.head));
+    }
+    const saved = root && compact(control.schema) && root.head === null
+      ? null
+      : cache.get(entryKey(control, posting, memberId)) as PostingEntry | null | undefined;
+    if (saved && typeof saved === "object") {
+      if (typeof saved.previous === "string" && saved.previous) followup.push(entryKey(control, posting, saved.previous));
+      if (typeof saved.next === "string" && saved.next) followup.push(entryKey(control, posting, saved.next));
+    }
+  }
+  await prefetch(followup);
   for (const posting of oldPostings) if (!newPostings.has(posting)) await editPosting(posting, false);
   for (const posting of newPostings) if (!oldPostings.has(posting)) await editPosting(posting, true);
   put(key, stored);
@@ -312,6 +343,21 @@ async function planRecord(kv: StateKV, control: GraphRetrievalIndexControl, kind
   return journal;
 }
 
+async function batchGetGraphIndex(kv: StateKV, entries: Array<{ scope: string; key: string }>): Promise<Array<unknown>> {
+  if (typeof (kv as { batchGet?: unknown }).batchGet === "function") return kv.batchGet(entries);
+  const values: Array<unknown> = [];
+  for (const entry of entries) values.push(await kv.get(entry.scope, entry.key));
+  return values;
+}
+
+async function batchApplyGraphIndex(kv: StateKV, writes: Array<{ scope: string; key: string; value: unknown | null }>): Promise<void> {
+  if (typeof (kv as { batchApply?: unknown }).batchApply === "function") return kv.batchApply(writes);
+  for (const write of writes) {
+    if (write.value === null) await kv.delete(write.scope, write.key);
+    else await kv.set(write.scope, write.key, write.value);
+  }
+}
+
 async function applyJournal(kv: StateKV, control: GraphRetrievalIndexControl, journal: IndexJournal): Promise<void> {
   if (journal.schema !== 1 || journal.buildId !== control.buildId || journal.revision !== control.revision ||
       !Array.isArray(journal.writes) || journal.writes.length > 2048 || bytes(journal) > MAX_JOURNAL_BYTES || journal.next.buildId !== control.buildId ||
@@ -322,11 +368,14 @@ async function applyJournal(kv: StateKV, control: GraphRetrievalIndexControl, jo
       throw new GraphIndexError("Invalid graph retrieval recovery write");
     }
   }
-  for (const write of journal.writes) {
-    if (write.value === null) await kv.delete(dataScope(control, write.key), write.key);
-    else await kv.set(dataScope(control, write.key), write.key, write.value);
-  }
-  await kv.set(KV.graphRetrievalControl, CONTROL_KEY, journal.next);
+  await batchApplyGraphIndex(kv, [
+    ...journal.writes.map((write) => ({
+      scope: dataScope(control, write.key),
+      key: write.key,
+      value: write.value,
+    })),
+    { scope: KV.graphRetrievalControl, key: CONTROL_KEY, value: journal.next },
+  ]);
 }
 
 async function reconcilePending(kv: StateKV, control: GraphRetrievalIndexControl, input?: unknown): Promise<void> {
