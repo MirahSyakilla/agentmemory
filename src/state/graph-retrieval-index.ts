@@ -358,6 +358,131 @@ async function batchApplyGraphIndex(kv: StateKV, writes: Array<{ scope: string; 
   }
 }
 
+export interface GraphIndexBatchRecord {
+  kind: GraphIndexRecordKind;
+  id: string;
+  row: GraphNode | GraphEdge | null;
+}
+
+export interface GraphIndexBatchPlan {
+  entries: Array<{ scope: string; key: string; value: unknown | null }>;
+  control: GraphRetrievalIndexControl;
+}
+
+/**
+ * Plans a chunk of graph index record updates in memory against a preloaded KV
+ * snapshot. The caller persists the returned writes and final control atomically.
+ */
+export async function planGraphIndexRecordBatch(
+  state: StateKV,
+  control: GraphRetrievalIndexControl,
+  records: GraphIndexBatchRecord[],
+): Promise<GraphIndexBatchPlan> {
+  if (!records.length) return { entries: [], control };
+  if (control.pending) throw new GraphIndexError("Graph retrieval index has pending recovery work");
+  const writes = new Map<string, unknown | null>();
+  const cache = new Map<string, unknown>();
+  const scopeFor = (key: string) => dataScope(control, key);
+  const load = async (keysToLoad: string[]): Promise<void> => {
+    const missing = [...new Set(keysToLoad)].filter((key) => !writes.has(key) && !cache.has(key));
+    if (!missing.length) return;
+    const values = await batchGetGraphIndex(state, missing.map((key) => ({ scope: scopeFor(key), key })));
+    for (let i = 0; i < missing.length; i++) cache.set(missing[i]!, values[i] ?? null);
+  };
+  const prepared = records.map((record) => {
+    const after = project(control.schema, record.kind, record.id, record.row);
+    const stored = storedRecord(control, after);
+    if (stored) validateRecord(stored, control.schema);
+    return {
+      ...record,
+      after,
+      stored,
+      key: recordKey(control, record.kind, record.id),
+      memberId: hash(record.id, control.schema),
+      oldPostings: new Set<string>(),
+      newPostings: new Set(after?.postings ?? []),
+      before: null as GraphRetrievalIndexRecord | null,
+    };
+  });
+  await load(prepared.map((item) => item.key));
+  for (const item of prepared) {
+    const raw = cache.get(item.key) as GraphRetrievalIndexRecord | null | undefined;
+    if (raw) {
+      validateRecord(raw, control.schema);
+      item.before = raw;
+      item.oldPostings = new Set(storedPostings(control, item.kind, raw));
+    }
+  }
+  const postingKeys: string[] = [];
+  const allPostings = new Set<string>();
+  for (const item of prepared) {
+    for (const posting of new Set([...item.oldPostings, ...item.newPostings])) {
+      allPostings.add(posting);
+      postingKeys.push(rootKey(control, posting));
+      postingKeys.push(entryKey(control, posting, item.memberId));
+    }
+  }
+  await load(postingKeys);
+  const followup: string[] = [];
+  for (const posting of allPostings) {
+    const root = cache.get(rootKey(control, posting)) as PostingRoot | null | undefined;
+    if (root && typeof root === "object" && typeof root.head === "string" && root.head) {
+      followup.push(entryKey(control, posting, root.head));
+    }
+  }
+  for (const item of prepared) {
+    for (const posting of item.oldPostings) {
+      const saved = cache.get(entryKey(control, posting, item.memberId)) as PostingEntry | null | undefined;
+      if (saved && typeof saved === "object") {
+        if (typeof saved.previous === "string" && saved.previous) followup.push(entryKey(control, posting, saved.previous));
+        if (typeof saved.next === "string" && saved.next) followup.push(entryKey(control, posting, saved.next));
+      }
+    }
+  }
+  await load(followup);
+  const overlay = {
+    async batchGet<T = unknown>(entries: Array<{ scope: string; key: string }>): Promise<Array<T | null>> {
+      const result = new Array<T | null>(entries.length).fill(null);
+      const missing: Array<{ index: number; scope: string; key: string }> = [];
+      for (let index = 0; index < entries.length; index++) {
+        const key = entries[index]!.key;
+        if (writes.has(key)) result[index] = (writes.get(key) ?? null) as T | null;
+        else if (cache.has(key)) result[index] = (cache.get(key) ?? null) as T | null;
+        else missing.push({ index, scope: scopeFor(key), key });
+      }
+      if (missing.length) {
+        const values = await batchGetGraphIndex(state, missing.map(({ scope, key }) => ({ scope, key })));
+        for (let i = 0; i < missing.length; i++) {
+          const item = missing[i]!;
+          cache.set(item.key, values[i] ?? null);
+          result[item.index] = (values[i] ?? null) as T | null;
+        }
+      }
+      return result;
+    },
+    async get<T = unknown>(_scope: string, key: string): Promise<T | null> {
+      return (await overlay.batchGet<T>([{ scope: scopeFor(key), key }]))[0] ?? null;
+    },
+    async set<T = unknown>(_scope: string, key: string, value: T): Promise<T> {
+      writes.set(key, value);
+      return value;
+    },
+    async delete(_scope: string, key: string): Promise<void> {
+      writes.set(key, null);
+    },
+  } as unknown as StateKV;
+  let nextControl = control;
+  for (const item of prepared) {
+    const journal = await planRecord(overlay, nextControl, item.kind, item.id, item.row);
+    for (const write of journal.writes) writes.set(write.key, write.value);
+    nextControl = journal.next;
+  }
+  return {
+    entries: [...writes].map(([key, value]) => ({ scope: scopeFor(key), key, value: value ?? null })),
+    control: nextControl,
+  };
+}
+
 async function applyJournal(kv: StateKV, control: GraphRetrievalIndexControl, journal: IndexJournal): Promise<void> {
   if (journal.schema !== 1 || journal.buildId !== control.buildId || journal.revision !== control.revision ||
       !Array.isArray(journal.writes) || journal.writes.length > 2048 || bytes(journal) > MAX_JOURNAL_BYTES || journal.next.buildId !== control.buildId ||

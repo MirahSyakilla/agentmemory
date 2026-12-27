@@ -192,10 +192,34 @@ export class Neo4jGraphKVBackend implements StateKVBackend {
     const out = new Array<T | null>(entries.length).fill(null);
     const indexByKey = new Map<string, number[]>();
     const generic: Array<{ scope: string; key: string }> = [];
+    const nodes: Array<{ key: string; indexes: number[] }> = [];
+    const edges: Array<{ key: string; indexes: number[] }> = [];
+    const nodeByKey = new Map<string, number[]>();
+    const edgeByKey = new Map<string, number[]>();
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]!;
       const baseScope = baseGraphScope(entry.scope);
-      if (baseScope === KV.graphNodes || baseScope === KV.graphEdges || baseScope === LEGACY_KV_GRAPH_OBSERVATION_INDEX) {
+      if (baseScope === KV.graphNodes) {
+        const existing = nodeByKey.get(entry.key);
+        if (existing) existing.push(i);
+        else {
+          const indexes = [i];
+          nodeByKey.set(entry.key, indexes);
+          nodes.push({ key: entry.key, indexes });
+        }
+        continue;
+      }
+      if (baseScope === KV.graphEdges) {
+        const existing = edgeByKey.get(entry.key);
+        if (existing) existing.push(i);
+        else {
+          const indexes = [i];
+          edgeByKey.set(entry.key, indexes);
+          edges.push({ key: entry.key, indexes });
+        }
+        continue;
+      }
+      if (baseScope === LEGACY_KV_GRAPH_OBSERVATION_INDEX) {
         out[i] = await this.get<T>(entry.scope, entry.key);
         continue;
       }
@@ -207,7 +231,6 @@ export class Neo4jGraphKVBackend implements StateKVBackend {
         generic.push({ scope: entry.scope, key: entry.key });
       }
     }
-    if (!generic.length) return out;
     const session = this.session();
     try {
       for (let start = 0; start < generic.length; start += 500) {
@@ -223,6 +246,42 @@ export class Neo4jGraphKVBackend implements StateKVBackend {
           const key = record.get("key");
           if (typeof scope !== "string" || typeof key !== "string") continue;
           const indexes = indexByKey.get(`${scope}\u0000${key}`);
+          if (!indexes) continue;
+          const value = parseValue<T>(record.get("value"));
+          for (const index of indexes) out[index] = value;
+        }
+      }
+      for (let start = 0; start < nodes.length; start += 500) {
+        const chunk = nodes.slice(start, start + 500);
+        const res = await session.run(
+          `UNWIND $ids AS id
+           MATCH (n:AgentMemoryGraphNode {id: id})
+           RETURN n.id AS id, n.value AS value`,
+          { ids: chunk.map((entry) => entry.key) },
+        );
+        const byId = new Map(chunk.map((entry) => [entry.key, entry.indexes]));
+        for (const record of res.records) {
+          const id = record.get("id");
+          if (typeof id !== "string") continue;
+          const indexes = byId.get(id);
+          if (!indexes) continue;
+          const value = parseValue<T>(record.get("value"));
+          for (const index of indexes) out[index] = value;
+        }
+      }
+      for (let start = 0; start < edges.length; start += 500) {
+        const chunk = edges.slice(start, start + 500);
+        const res = await session.run(
+          `UNWIND $ids AS id
+           MATCH ()-[r:AGENTMEMORY_GRAPH_EDGE {id: id}]->()
+           RETURN r.id AS id, r.value AS value`,
+          { ids: chunk.map((entry) => entry.key) },
+        );
+        const byId = new Map(chunk.map((entry) => [entry.key, entry.indexes]));
+        for (const record of res.records) {
+          const id = record.get("id");
+          if (typeof id !== "string") continue;
+          const indexes = byId.get(id);
           if (!indexes) continue;
           const value = parseValue<T>(record.get("value"));
           for (const index of indexes) out[index] = value;

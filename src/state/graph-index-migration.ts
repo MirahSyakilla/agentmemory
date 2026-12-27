@@ -18,6 +18,7 @@ import {
   finishGraphIndexBuild,
   getGraphIndexStatus,
   initializeGraphIndex,
+  planGraphIndexRecordBatch,
   reconcileGraphIndexRecord,
   recoverGraphIndex,
   removeGraphIndexJournal,
@@ -406,6 +407,56 @@ export class GraphIndexMigrationController {
     }
   }
 
+  private async finishBuild(state: StateKV, job: GraphIndexMigration): Promise<void> {
+    await withKeyedLock("graph:persist", async () => {
+      await this.assertActive(state, job);
+      if (job.processed !== PHASES.reduce((sum, phase) => sum + job.totals[phase], 0)) throw new GraphIndexMigrationError("invalid-state", "Graph index migration counts do not match its manifest.");
+      await finishGraphIndexBuild(state, job.buildId);
+      job.state = "ready"; job.error = undefined; delete job.previous; await this.save(state, job);
+    });
+    await this.onReady?.().catch(() => {});
+  }
+
+  private async runBatched(state: StateKV, job: GraphIndexMigration): Promise<void> {
+    const configured = Number.parseInt(getEnvVar("AGENTMEMORY_GRAPH_INDEX_BATCH") ?? "64", 10);
+    const batchSize = Number.isFinite(configured) ? Math.min(GRAPH_INDEX_MANIFEST_MAX_IDS, Math.max(1, configured)) : 64;
+    for (const phase of PHASES) {
+      if (PHASES.indexOf(phase) < PHASES.indexOf(job.phase)) continue;
+      job.phase = phase;
+      while (job.page < job.pages[phase]) {
+        await this.assertActive(state, job);
+        const page = readPage(await state.get(KV.graphIndexManifest, graphIndexManifestKey(job.jobId, phase, job.page)), job);
+        while (job.offset < page.ids.length) {
+          const chunkIds = page.ids.slice(job.offset, Math.min(page.ids.length, job.offset + batchSize));
+          await withKeyedLock("graph:persist", async () => {
+            await this.assertActive(state, job);
+            const control = await getGraphIndexStatus(state);
+            if (!control) throw new GraphIndexError("Graph retrieval index must be initialized explicitly");
+            if (control.batchPending) throw new GraphIndexMigrationError("invalid-state", "A graph transaction interrupted migration. Run graph-index resume explicitly.");
+            const rows = await state.batchGet<GraphNode | GraphEdge>(chunkIds.map((id) => ({ scope: SCOPES[phase], key: id })));
+            const batchRecords = chunkIds.map((id, index) => {
+              const row = rows[index] ?? null;
+              if (row !== null && row.id !== id) throw new GraphIndexMigrationError("invalid-state", "A canonical graph record does not match its manifest ID; repair it before resuming.");
+              return { kind: KINDS[phase], id, row };
+            });
+            const plan = await planGraphIndexRecordBatch(state, control, batchRecords);
+            const entries = [...plan.entries, { scope: KV.graphRetrievalControl, key: "current", value: plan.control }];
+            job.offset += chunkIds.length;
+            job.processed += chunkIds.length;
+            job.updatedAt = new Date().toISOString();
+            entries.push({ scope: KV.graphIndexMigration, key: GRAPH_INDEX_MIGRATION_KEY, value: job });
+            await state.batchApply(entries);
+          });
+          await yieldToEventLoop();
+        }
+        job.page++; job.offset = 0; await this.save(state, job);
+      }
+      const next = PHASES[PHASES.indexOf(phase) + 1];
+      if (next) { job.phase = next; job.page = 0; job.offset = 0; await this.save(state, job); }
+    }
+    await this.finishBuild(state, job);
+  }
+
   private async run(state: StateKV, job: GraphIndexMigration, allowSnapshotRecovery: boolean): Promise<void> {
     try {
       await this.removePrevious(state, job);
@@ -415,6 +466,10 @@ export class GraphIndexMigrationController {
         throw new GraphIndexMigrationError("invalid-state", allowSnapshotRecovery
           ? "The legacy graph transaction cannot be recovered. Start a new build with graph-index migrate --allow-legacy-scan."
           : "Legacy graph transaction recovery requires an explicit graph-index resume command.");
+      }
+      if (state.hasBatchGraphKV && (job.previous ?? []).every((build) => build.swept)) {
+        await this.runBatched(state, job);
+        return;
       }
       for (const phase of PHASES) {
         if (PHASES.indexOf(phase) < PHASES.indexOf(job.phase)) continue;
@@ -443,13 +498,7 @@ export class GraphIndexMigrationController {
         const next = PHASES[PHASES.indexOf(phase) + 1];
         if (next) { job.phase = next; job.page = 0; job.offset = 0; await this.save(state, job); }
       }
-      await withKeyedLock("graph:persist", async () => {
-        await this.assertActive(state, job);
-        if (job.processed !== PHASES.reduce((sum, phase) => sum + job.totals[phase], 0)) throw new GraphIndexMigrationError("invalid-state", "Graph index migration counts do not match its manifest.");
-        await finishGraphIndexBuild(state, job.buildId);
-        job.state = "ready"; job.error = undefined; delete job.previous; await this.save(state, job);
-      });
-      await this.onReady?.().catch(() => {});
+      await this.finishBuild(state, job);
     } catch (error) {
       if (job.state !== "superseded") job.state = "paused";
       job.error = errorMessage(error);

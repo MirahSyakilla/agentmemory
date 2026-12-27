@@ -185,6 +185,11 @@ export class StateKV {
     return this.externalBackends.length > 0
   }
 
+  /** True when a graph backend supports batched KV reads and atomic writes. */
+  get hasBatchGraphKV(): boolean {
+    return this.externalBackends.some((backend) => typeof backend.batchGet === "function" && typeof backend.batchApply === "function")
+  }
+
   private externalBackend(scope: string): import('./backend-kv.js').StateKVBackend | undefined {
     return this.externalBackends.find((b) => b.handles(scope))
   }
