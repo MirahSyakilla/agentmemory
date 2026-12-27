@@ -2,7 +2,7 @@
 
 ## Archived upstream results (stock file state)
 
-This passage evaluation covers upstream AgentMemory revisions on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current preliminary numbers, see [README.md](../../README.md).
+This passage evaluation covers upstream AgentMemory revisions on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current numbers, see [README.md](../../README.md).
 
 ---
 

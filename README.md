@@ -19,9 +19,9 @@ Guides:
 
 ## Why the overkill
 
-Stock 0.9.40 defaults to a file based state store. On a corpus of about 900k observations, 1,700 sessions and 370k legacy graph records, that default was far too slow for search and stress. Wiring the external databases into 0.9.40 restores the speed of the older external backend setup while keeping the 0.9.40 feature set.
+Stock 0.9.40 defaults to a file based state store. On a corpus of about 900k observations, 1,700 sessions and 3.4M graph records (665,762 nodes and 2,766,935 edges), that default was far too slow for search and stress. Wiring the external databases into 0.9.40 restores the speed of the older external backend setup while keeping the 0.9.40 feature set.
 
-Same host, same 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. All numbers come from saved runs on this corpus. These are **preliminary** results taken while the graph index migration is still running. After migration completes we will rerun a shared benchmark and update every table here.
+Same benchmark harness, corpus and 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. The stock 0.9.40 and 0.9.29 rows are saved baseline runs on this corpus; the fork rows were rerun after the graph index migration finished. Graph search enrichment is turned off in this deployment with `AGENTMEMORY_GRAPH_WEIGHT=0`: the full graph remains stored, indexed and available to the graph APIs and viewer, but weighted graph enrichment added hundreds of milliseconds per search once the full Neo4j graph index was live. Every fork run had zero errors.
 
 ### Full corpus search latency
 
@@ -29,10 +29,10 @@ Same host, same 25 curated queries repeated 4 times (100 searches), 100 sequenti
 | --- | ---: | ---: | ---: | ---: | --- |
 | Stock 0.9.40 (default file state, BM25 only) | 651.2 ms | 3,422.7 ms | 4,432.5 ms | 909.9 ms | file state |
 | 0.9.29 (old external backend setup) | 52.0 ms | 501.1 ms | 3,449.7 ms | 187.3 ms | PG + Qdrant + Neo4j + Tantivy |
-| **This fork, typical run** | **56.6 ms** | 2,065.7 ms | 2,341.4 ms | 533.9 ms | PG + Qdrant + Neo4j + Tantivy |
-| **This fork, clean idle run** | **56.4 ms** | **59.9 ms** | **61.0 ms** | **55.9 ms** | PG + Qdrant + Neo4j + Tantivy |
+| **This fork, first pass (cold query cache)** | 14.4 ms | 529.3 ms | 706.1 ms | 124.4 ms | PG + Qdrant + Neo4j + Tantivy |
+| **This fork, clean idle (warm query cache)** | **13.8 ms** | **17.9 ms** | **22.8 ms** | **14.3 ms** | PG + Qdrant + Neo4j + Tantivy |
 
-p95 is sensitive to host contention, background graph migration and the query embedding cache. On an idle host with the cache warm, this fork holds p95 under 60 ms.
+The first pass of 25 queries pays for cold embedding calls, so its p95 reflects those calls. On a quiet server with the query embedding cache warm, every search in the 100 query run stayed under 23 ms.
 
 ### Stress and capture throughput
 
@@ -40,9 +40,9 @@ p95 is sensitive to host contention, background graph migration and the query em
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock 0.9.40 (file state) | 62.4 ms | 55.5 s | 6.0 ops/s | 1,614.6 ms | 3,969.8 ms |
 | 0.9.29 (external backends) | 133.9 ms | **19.8 s** | 11.6 ops/s | 666.9 ms | 2,495.5 ms |
-| **This fork (external backends)** | LLM bound | LLM bound | **9.2 to 18.1 ops/s** | 441.7 to 1,747.8 ms | 1,491.9 to 1,940.8 ms |
+| **This fork (external backends)** | 443.7 ms | 67.9 s | **16.6 to 23.3 ops/s** | 386.3 to 461.8 ms | 1,314.2 to 1,351.4 ms |
 
-Observe latency is dominated by remote LLM compression and varies by time of day, so it is not a fair storage comparison. Stress runs mix observes and searches on 10 threads.
+Observe latency is dominated by remote LLM compression and varies with provider load, so it is not a fair storage comparison. The stress run mixes observes and searches on 10 threads; search-only p50 inside the stress run was 14.3 ms.
 
 ### Recall quality
 
@@ -52,7 +52,7 @@ Observe latency is dominated by remote LLM compression and varies by time of day
 | 0.9.29 (external backends) | 0.64 | 0.54 | Tantivy holds 20,000 docs, Qdrant 39,757 vectors |
 | **This fork (external backends)** | 0.64 | 0.475 | Same external indexes as 0.9.29 |
 
-The file state build wins exact query recall because it indexes every observation in memory. The tradeoff is 11.5x slower search p50 and half the stress throughput on the full corpus.
+The file state build wins exact query recall because it indexes every observation in memory. The tradeoff is roughly 47x slower search p50 and a quarter to a third of the stress throughput on the full corpus.
 
 ### Smaller scale and operational costs (102k observation staging run)
 
@@ -113,15 +113,15 @@ Read these with care. Vendor claims cluster around 89 to 95 percent, the shared 
 
 ### Our current numbers next to published competitor results
 
-Preliminary side by side view. Our rows are measured here; the other rows are published by their authors or by the third-party harnesses above. Different datasets and models, so this is a landscape rather than a controlled test. All rows will be refreshed with a shared head-to-head benchmark once migration finishes.
+Side by side view after the graph index migration finished. Our rows are measured on the full corpus with the benchmark above; the other rows are published by their authors or by the third-party harnesses above. Different datasets and models, so this is a landscape rather than a controlled test.
 
 Search latency:
 
 | System | p50 | p95 | Source |
 | --- | ---: | ---: | --- |
-| **This fork, clean idle** | **56.4 ms** | **59.9 ms** | ours, full corpus 100 queries |
-| Mem0 2.1.0 | **38 ms** | not published | Shabbir 2026, LoCoMo |
-| **This fork, typical during migration** | 56.6 ms | 2,065.7 ms | ours, full corpus 100 queries |
+| **This fork, clean idle** | **13.8 ms** | **17.9 ms** | ours, full corpus 100 queries |
+| **This fork, first pass cold cache** | 14.4 ms | 529.3 ms | ours, full corpus 100 queries |
+| Mem0 2.1.0 | 38 ms | not published | Shabbir 2026, LoCoMo |
 | LangMem 0.0.30 | 68 ms | not published | Shabbir 2026 |
 | Zep vendor (multi scope) | 87 to 104 ms | 155 to 162 ms | Zep, LoCoMo / LongMemEval-S |
 | Zep / Graphiti 0.30.2 | 163 ms | not published | Shabbir 2026 |
@@ -149,7 +149,7 @@ Capture and ingest cost:
 | System | Ingest per turn | Source |
 | --- | --- | --- |
 | GoodMem | 0.28 s | Shabbir 2026 |
-| **This fork (observe x100 p50)** | **449.6 ms** | ours, clean idle run, LLM auto compression |
+| **This fork (observe x100 p50)** | **443.7 ms** | ours, clean idle run, LLM auto compression |
 | Letta 0.11.7 | 0.37 s | Shabbir 2026 |
 | Mem0 2.1.0 | 1.52 s | Shabbir 2026 |
 | Zep / Graphiti 0.30.2 | 3.65 s | Shabbir 2026 |

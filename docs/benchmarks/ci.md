@@ -2,7 +2,7 @@
 
 ## Archived upstream results (stock file state)
 
-These are archived upstream 0.9.x CI benchmark results. The CI harness compares revisions using a fresh in-memory state fixture, so its bars do not reflect this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup or this fork's latency and stress results. For this fork's current preliminary numbers, see [README.md](../../README.md).
+These are archived upstream 0.9.x CI benchmark results. The CI harness compares revisions using a fresh in-memory state fixture, so its bars do not reflect this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup or this fork's latency and stress results. For this fork's current numbers, see [README.md](../../README.md).
 
 Open **Actions → Retrieval benchmarks → Summary** for a chart and paired gains and losses. The artifact includes an SVG, per-question scores, source IDs, dataset hashes and the two commit IDs. It expires after 30 days. No model credentials, private memory or self-hosted runners are needed.
 

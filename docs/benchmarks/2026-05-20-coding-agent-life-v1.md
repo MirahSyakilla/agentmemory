@@ -2,7 +2,7 @@
 
 ## Archived upstream results (stock file state)
 
-This report covers the upstream AgentMemory v0.9.26 release on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current preliminary numbers, see [README.md](../../README.md).
+This report covers the upstream AgentMemory v0.9.26 release on the stock file state store. It is not a measurement of this fork's PostgreSQL, Qdrant, Neo4j and Tantivy setup. For this fork's current numbers, see [README.md](../../README.md).
 
 ---
 

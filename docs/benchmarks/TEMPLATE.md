@@ -1,6 +1,6 @@
 # <date> · <workload and metric>
 
-For this fork's current preliminary benchmark numbers, see [README.md](../../README.md).
+For this fork's current benchmark numbers, see [README.md](../../README.md).
 
 Report what was measured, the result with its denominator, and the most important limitation. Identify any settings chosen after looking at the evaluation questions.
 
