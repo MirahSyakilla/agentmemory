@@ -4,20 +4,19 @@ This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on 
 
 ## This fork's current numbers
 
-Measured on the full corpus of about 900k observations, 1,700 sessions and 3.4M graph records. Same benchmark harness, 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. Fork rows were rerun after the graph index migration finished; stock 0.9.40 and 0.9.29 rows are saved baseline runs. Graph search enrichment is disabled in this deployment with `AGENTMEMORY_GRAPH_WEIGHT=0`; the full graph stays available to graph APIs and the viewer.
+Measured on the full corpus of about 900k observations, 1,700 sessions and 3.4M graph records. Same benchmark harness, 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. Fork rows were rerun after the graph index migration and graph enrichment optimization, with `AGENTMEMORY_GRAPH_WEIGHT=0.3` and the full graph index enabled; stock 0.9.40 and 0.9.29 rows are saved baseline runs.
 
 | Build | p50 | p95 | p99 | mean | Backend |
 | --- | ---: | ---: | ---: | ---: | --- |
 | Stock 0.9.40 (default file state, BM25 only) | 651.2 ms | 3,422.7 ms | 4,432.5 ms | 909.9 ms | file state |
 | 0.9.29 (old external backend setup) | 52.0 ms | 501.1 ms | 3,449.7 ms | 187.3 ms | PG + Qdrant + Neo4j + Tantivy |
-| **This fork, first pass (cold query cache)** | 14.4 ms | 529.3 ms | 706.1 ms | 124.4 ms | PG + Qdrant + Neo4j + Tantivy |
-| **This fork, clean idle (warm query cache)** | **13.8 ms** | **17.9 ms** | **22.8 ms** | **14.3 ms** | PG + Qdrant + Neo4j + Tantivy |
+| **This fork (graph enrichment enabled, warm query cache)** | **34.2 ms** | **61.1 ms** | **76.0 ms** | **36.3 ms** | PG + Qdrant + Neo4j + Tantivy |
 
 | Build | Observe x100 p50 | Observe x100 total | Stress throughput | Stress p50 | Stress p95 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Stock 0.9.40 (file state) | 62.4 ms | 55.5 s | 6.0 ops/s | 1,614.6 ms | 3,969.8 ms |
 | 0.9.29 (external backends) | 133.9 ms | **19.8 s** | 11.6 ops/s | 666.9 ms | 2,495.5 ms |
-| **This fork (external backends)** | 443.7 ms | 67.9 s | **16.6 to 23.3 ops/s** | 386.3 to 461.8 ms | 1,314.2 to 1,351.4 ms |
+| **This fork (external backends)** | 443.7 to 2,025.1 ms | 67.9 to 204.6 s | **8.9 to 23.3 ops/s** | 386.3 to 1,742.6 ms | 1,314.2 to 2,128.0 ms |
 
 | Build | recall@5 | MRR | Why |
 | --- | ---: | ---: | --- |

@@ -96,6 +96,10 @@ Run it during an idle window, since discovery reads complete legacy graph scopes
 
 This fork added `Neo4jGraphKVBackend.scanPage` so discovery can page over Neo4j graph nodes, edges and history keys, plus a short TTL graph generation cache for external backends to reduce Neo4j round trips.
 
+The graph index migration also batches page chunks into atomic Neo4j transactions instead of one round trip chain per record. Graph retrieval batches record reads and keeps a shared cache keyed by index build and revision, so hybrid search can use the full graph index with `AGENTMEMORY_GRAPH_WEIGHT=0.3` without hitting the 500 ms graph budget on warm queries.
+
+For historical corpora, set `MAX_OBS_PER_SESSION=0` so new capture into a session with more than 500 observations does not evict older observations. The upstream default of 500 is safe for small installs, but a restored corpus can have sessions far above it. This fork's own backups use database dumps, so the upstream export/import ceiling warning does not apply.
+
 ## Understanding the Overview numbers
 
 **Memories vs Observations**
