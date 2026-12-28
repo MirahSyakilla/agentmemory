@@ -47,7 +47,7 @@ export class GraphRetrieval {
     private sessionOf?: (id: string) => string | undefined,
     options: { cache?: boolean } = {},
   ) {
-    if (options.cache) this.cache = { version: "", entries: new Map() };
+    if (options.cache) this.cache = { version: "", entries: new Map(), postings: new Map() };
   }
 
   createQuery(authorize?: GraphObservationAuthorization): GraphQuery {

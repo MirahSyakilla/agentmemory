@@ -718,6 +718,7 @@ export async function withGraphSnapshotUnknownMutation<T>(state: StateKV, scope:
 export interface GraphIndexReaderCache {
   version: string;
   entries: Map<string, Promise<unknown>>;
+  postings?: Map<string, Promise<{ ids: string[]; cursor: string | null; total: number }>>;
 }
 
 export interface GraphIndexReaderOptions { signal?: AbortSignal; maxReads?: number; maxBytes?: number; maxConcurrent?: number; cache?: GraphIndexReaderCache }
@@ -747,6 +748,7 @@ export class GraphIndexReader {
     if (cache.version !== version) {
       cache.version = version;
       cache.entries.clear();
+      cache.postings?.clear();
     }
     return cache.entries;
   }
@@ -895,6 +897,32 @@ export class GraphIndexReader {
     return await this.recordMany("history", ids) as Map<string, GraphEdgeProjection>;
   }
   async posting(kind: GraphPostingKind, key = "", options: { cursor?: string | null; limit?: number; maxLinkedEntries?: number } = {}): Promise<{ ids: string[]; cursor: string | null; total: number }> {
+    const shared = this.options.cache;
+    let postings: Map<string, Promise<{ ids: string[]; cursor: string | null; total: number }>> | undefined;
+    let cacheKey: string | undefined;
+    if (shared) {
+      this.sharedEntries();
+      postings = shared.postings ?? (shared.postings = new Map());
+      cacheKey = `${kind}\u0000${key}\u0000${options.cursor ?? ""}\u0000${options.limit ?? ""}\u0000${options.maxLinkedEntries ?? ""}`;
+      const cached = postings.get(cacheKey);
+      if (cached) {
+        const value = await cached;
+        return { ...value, ids: [...value.ids] };
+      }
+    }
+    const pending = this.computePosting(kind, key, options).then((value) => {
+      if ((this.exhausted || this.options.signal?.aborted) && postings && cacheKey) {
+        if (postings.get(cacheKey) === pending) postings.delete(cacheKey);
+      }
+      return value;
+    });
+    if (postings && cacheKey) {
+      if (postings.size >= 100_000) postings.clear();
+      postings.set(cacheKey, pending);
+    }
+    return pending;
+  }
+  private async computePosting(kind: GraphPostingKind, key = "", options: { cursor?: string | null; limit?: number; maxLinkedEntries?: number } = {}): Promise<{ ids: string[]; cursor: string | null; total: number }> {
     const schema = this.status.schema, digest = digestPattern(schema);
     const posting = token(schema, kind, key), root = await this.read<PostingRoot>(KV.graphRetrievalData, rootKey(this.status, posting));
     const inventoryCount = key === "" && (kind === "nodes" || kind === "edges" || kind === "historyEdges") ? this.status[kind] : undefined;
