@@ -715,7 +715,12 @@ export async function withGraphSnapshotUnknownMutation<T>(state: StateKV, scope:
   });
 }
 
-export interface GraphIndexReaderOptions { signal?: AbortSignal; maxReads?: number; maxBytes?: number; maxConcurrent?: number }
+export interface GraphIndexReaderCache {
+  version: string;
+  entries: Map<string, Promise<unknown>>;
+}
+
+export interface GraphIndexReaderOptions { signal?: AbortSignal; maxReads?: number; maxBytes?: number; maxConcurrent?: number; cache?: GraphIndexReaderCache }
 export class GraphIndexReader {
   readonly status: GraphRetrievalIndexControl;
   exhausted = false;
@@ -732,16 +737,112 @@ export class GraphIndexReader {
     this.readBytes = bytes(status);
     this.maxReads = boundedOption(options.maxReads, 512, 4096);
     this.maxBytes = boundedOption(options.maxBytes, 2 * 1024 * 1024, 16 * 1024 * 1024);
-    this.maxConcurrent = boundedOption(options.maxConcurrent, 4, 8);
+    this.maxConcurrent = boundedOption(options.maxConcurrent, 8, 32);
   }
   get remainingReads(): number { return Math.max(0, this.maxReads - this.reads - 2); }
+  private sharedEntries(): Map<string, Promise<unknown>> | null {
+    const cache = this.options.cache;
+    if (!cache) return null;
+    const version = `${this.status.buildId}:${this.status.revision}`;
+    if (cache.version !== version) {
+      cache.version = version;
+      cache.entries.clear();
+    }
+    return cache.entries;
+  }
+  private storeShared(shared: Map<string, Promise<unknown>>, key: string, pending: Promise<unknown>): void {
+    if (shared.size >= 250_000) return;
+    shared.set(key, pending);
+    void pending.then((value) => {
+      if (value === null && shared.get(key) === pending) shared.delete(key);
+    }, () => {
+      if (shared.get(key) === pending) shared.delete(key);
+    });
+  }
   async read<T>(scope: string, key: string): Promise<T | null> {
     if (scope !== KV.graphRetrievalData) return this.readFresh<T>(scope, key);
     const cached = this.cache.get(key);
     if (cached) return cached as Promise<T | null>;
+    const shared = this.sharedEntries();
+    const sharedCached = shared?.get(key);
+    if (sharedCached) {
+      this.cache.set(key, sharedCached);
+      return sharedCached as Promise<T | null>;
+    }
     const pending = this.readFresh<T>(scope, key);
-    if (!this.exhausted) this.cache.set(key, pending);
+    if (!this.exhausted) {
+      this.cache.set(key, pending);
+      if (shared) this.storeShared(shared, key, pending);
+    }
     return pending;
+  }
+  async readMany(keys: string[]): Promise<Map<string, unknown | null>> {
+    const out = new Map<string, unknown | null>();
+    const unique = [...new Set(keys)];
+    const missing: string[] = [];
+    const shared = this.sharedEntries();
+    for (const key of unique) {
+      const cached = this.cache.get(key);
+      if (cached) { out.set(key, (await cached) ?? null); continue; }
+      const sharedCached = shared?.get(key);
+      if (sharedCached) {
+        this.cache.set(key, sharedCached);
+        out.set(key, (await sharedCached) ?? null);
+        continue;
+      }
+      missing.push(key);
+    }
+    if (!missing.length) return out;
+    if (this.options.signal?.aborted || this.exhausted || this.remainingReads === 0 || this.readBytes >= this.maxBytes) {
+      this.exhausted = true;
+      for (const key of missing) out.set(key, null);
+      return out;
+    }
+    const allowed = Math.min(missing.length, this.remainingReads);
+    if (allowed < missing.length) this.exhausted = true;
+    const toRead = missing.slice(0, allowed);
+    for (const key of missing.slice(allowed)) out.set(key, null);
+    if (toRead.length) {
+      this.reads += toRead.length;
+      const pending = new Map<string, { resolve: (value: unknown | null) => void; reject: (error: unknown) => void }>();
+      for (const key of toRead) {
+        let resolve!: (value: unknown | null) => void;
+        let reject!: (error: unknown) => void;
+        const promise = new Promise<unknown | null>((res, rej) => { resolve = res; reject = rej; });
+        void promise.catch(() => {});
+        this.cache.set(key, promise);
+        if (shared) this.storeShared(shared, key, promise);
+        pending.set(key, { resolve, reject });
+      }
+      const entries = toRead.map((key) => ({ scope: dataScope(this.status, key), key }));
+      try {
+        let values: Array<unknown | null>;
+        const state = this.state as StateKV & { batchGet?: <T>(entries: Array<{ scope: string; key: string }>) => Promise<Array<T | null>> };
+        if (typeof state.batchGet === "function") {
+          values = await state.batchGet<unknown>(entries);
+        } else {
+          values = [];
+          for (const entry of entries) values.push(await this.state.get<unknown>(entry.scope, entry.key));
+        }
+        for (let i = 0; i < toRead.length; i++) {
+          const key = toRead[i]!;
+          let value = values[i] ?? null;
+          const size = bytes(value);
+          this.readBytes += size;
+          if (this.options.signal?.aborted || this.readBytes > this.maxBytes) { this.exhausted = true; value = null; }
+          else if (size > GRAPH_INDEX_MAX_RECORD_BYTES) throw new GraphIndexError("Graph retrieval record exceeds payload budget");
+          out.set(key, value);
+          pending.get(key)!.resolve(value);
+        }
+      } catch (error) {
+        for (const [key, entry] of pending) {
+          if (this.cache.get(key) instanceof Promise) this.cache.delete(key);
+          entry.reject(error);
+        }
+        throw error;
+      }
+    }
+    return out;
   }
   async readFresh<T>(scope: string, key: string): Promise<T | null> {
     if (this.options.signal?.aborted || this.exhausted || this.remainingReads === 0 || this.readBytes >= this.maxBytes) { this.exhausted = true; return null; }
@@ -770,6 +871,29 @@ export class GraphIndexReader {
   async getNode(id: string): Promise<GraphNodeProjection | null> { return (await this.record("node", id))?.row as GraphNodeProjection | null ?? null; }
   async getEdge(id: string): Promise<GraphEdgeProjection | null> { return (await this.record("edge", id))?.row as GraphEdgeProjection | null ?? null; }
   async getHistoryEdge(id: string): Promise<GraphEdgeProjection | null> { return (await this.record("history", id))?.row as GraphEdgeProjection | null ?? null; }
+  private async recordMany(kind: GraphIndexRecordKind, ids: string[]): Promise<Map<string, GraphNodeProjection | GraphEdgeProjection>> {
+    const valid = [...new Set(ids)].filter(validId);
+    const keys = valid.map((id) => recordKey(this.status, kind, id));
+    const values = await this.readMany(keys);
+    const out = new Map<string, GraphNodeProjection | GraphEdgeProjection>();
+    for (let i = 0; i < valid.length; i++) {
+      const value = values.get(keys[i]!) as GraphRetrievalIndexRecord | null | undefined;
+      if (!value) continue;
+      validateRecord(value, this.status.schema);
+      const row = value.row as GraphNodeProjection | GraphEdgeProjection | null;
+      if (row) out.set(valid[i]!, row);
+    }
+    return out;
+  }
+  async getNodes(ids: string[]): Promise<Map<string, GraphNodeProjection>> {
+    return await this.recordMany("node", ids) as Map<string, GraphNodeProjection>;
+  }
+  async getEdges(ids: string[]): Promise<Map<string, GraphEdgeProjection>> {
+    return await this.recordMany("edge", ids) as Map<string, GraphEdgeProjection>;
+  }
+  async getHistoryEdges(ids: string[]): Promise<Map<string, GraphEdgeProjection>> {
+    return await this.recordMany("history", ids) as Map<string, GraphEdgeProjection>;
+  }
   async posting(kind: GraphPostingKind, key = "", options: { cursor?: string | null; limit?: number; maxLinkedEntries?: number } = {}): Promise<{ ids: string[]; cursor: string | null; total: number }> {
     const schema = this.status.schema, digest = digestPattern(schema);
     const posting = token(schema, kind, key), root = await this.read<PostingRoot>(KV.graphRetrievalData, rootKey(this.status, posting));

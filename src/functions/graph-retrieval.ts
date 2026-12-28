@@ -4,7 +4,7 @@ import { KV } from "../state/schema.js";
 import type { StateKV } from "../state/kv.js";
 import { lookupObservationSession } from "../state/obs-index.js";
 import { memoryToObservation } from "../state/memory-utils.js";
-import { createGraphIndexReader, getGraphIndexStatus, normalizeGraphIndexText, type GraphIndexReader } from "../state/graph-retrieval-index.js";
+import { createGraphIndexReader, getGraphIndexStatus, normalizeGraphIndexText, type GraphIndexReader, type GraphIndexReaderCache } from "../state/graph-retrieval-index.js";
 
 export interface GraphRetrievalResult {
   obsId: string;
@@ -39,14 +39,19 @@ function nodeNames(node: GraphNode): string[] {
 }
 
 export class GraphRetrieval {
+  private cache?: GraphIndexReaderCache;
+
   constructor(
     private kv: StateKV,
     private resolveLayer?: SearchLayerResolver,
     private sessionOf?: (id: string) => string | undefined,
-  ) {}
+    options: { cache?: boolean } = {},
+  ) {
+    if (options.cache) this.cache = { version: "", entries: new Map() };
+  }
 
   createQuery(authorize?: GraphObservationAuthorization): GraphQuery {
-    return new GraphQuery(this.kv, this.resolveLayer, this.sessionOf, authorize);
+    return new GraphQuery(this.kv, this.resolveLayer, this.sessionOf, authorize, this.cache);
   }
 
   searchByEntities(...args: Parameters<GraphQuery["searchByEntities"]>): Promise<GraphRetrievalResult[]> {
@@ -75,13 +80,14 @@ export class GraphQuery {
     private resolveLayer?: SearchLayerResolver,
     private sessionOf?: (id: string) => string | undefined,
     private authorize?: GraphObservationAuthorization,
+    private cache?: GraphIndexReaderCache,
   ) {}
 
   cancel(): void { this.controller.abort(); this.diagnostic = { ...this.diagnostic, status: "cancelled", truncated: true }; }
   diagnostics(): GraphQueryDiagnostic { return { ...this.diagnostic }; }
 
   private async load(): Promise<GraphIndexReader | null> {
-    this.reader ??= createGraphIndexReader(this.kv, { signal: this.controller.signal }).then(async (reader) => {
+    this.reader ??= createGraphIndexReader(this.kv, { signal: this.controller.signal, cache: this.cache, maxConcurrent: 16 }).then(async (reader) => {
       this.controller.signal.throwIfAborted();
       if (!reader) {
         const status = await getGraphIndexStatus(this.kv);
@@ -199,12 +205,17 @@ export class GraphQuery {
       if (!reader) return [];
       const selected = new Map<string, GraphNode>();
       const exactNames = new Set(names);
+      const exactPages: Array<{ page: Awaited<ReturnType<GraphIndexReader["posting"]>> }> = [];
       for (const name of names) {
         const page = await reader.posting("name", name, { limit: MAX_START_NODES });
         if (page.cursor) this.truncated();
+        exactPages.push({ page });
+      }
+      const exactNodes = await reader.getNodes(exactPages.flatMap(({ page }) => page.ids));
+      for (const { page } of exactPages) {
         for (const id of page.ids) {
           if (selected.size >= MAX_START_NODES) { this.truncated(); break; }
-          const node = await reader.getNode(id);
+          const node = exactNodes.get(id);
           if (node && !node.stale && nodeNames(node).some((value) => exactNames.has(value)) && await this.backed(reader, node)) selected.set(id, node);
         }
       }
@@ -215,14 +226,20 @@ export class GraphQuery {
         const characters = [...new Set([...name].filter((value) => value.trim()))];
         if (characters.length > 16) this.truncated();
         for (const [position, character] of characters.slice(0, 16).entries()) {
-          if (reader.remainingReads <= FINAL_EVIDENCE_READS || selected.size >= MAX_START_NODES) { this.truncated(); break; }
+          if (reader.exhausted || reader.remainingReads <= FINAL_EVIDENCE_READS || selected.size >= MAX_START_NODES) { this.truncated(); break; }
           const page = await reader.posting("character", character, { limit: position === 0 ? MAX_CANDIDATES : 16 });
           if (page.cursor) this.truncated();
+          const candidateIds: string[] = [];
           for (const id of page.ids) {
             if (selected.has(id) || examined.has(id)) continue;
-            if (examined.size >= MAX_CANDIDATES || reader.remainingReads <= FINAL_EVIDENCE_READS) { this.truncated(); break; }
+            if (examined.size + candidateIds.length >= MAX_CANDIDATES || reader.remainingReads <= FINAL_EVIDENCE_READS) { this.truncated(); break; }
+            candidateIds.push(id);
+          }
+          if (!candidateIds.length) continue;
+          const fetched = await reader.getNodes(candidateIds);
+          for (const id of candidateIds) {
             examined.add(id);
-            const node = await reader.getNode(id);
+            const node = fetched.get(id);
             if (node && !node.stale && nodeNames(node).some((value) => value.includes(name) || name.includes(value))) partialCandidates.set(id, node);
           }
         }
@@ -257,14 +274,22 @@ export class GraphQuery {
       const reader = await this.load();
       if (!reader) return [];
       const nodes = new Map<string, GraphNode>();
-      for (const id of ids) {
-        if (!await this.source(reader, id)) continue;
+      const batches = await Promise.all(ids.map(async (id) => {
+        if (!await this.source(reader, id)) return [] as Array<[string, GraphNode]>;
         const page = await reader.posting("observation", id, { limit: MAX_START_NODES });
         if (page.cursor) this.truncated();
+        const fetched = await reader.getNodes(page.ids);
+        const found: Array<[string, GraphNode]> = [];
         for (const nodeId of page.ids) {
-          const node = await reader.getNode(nodeId);
-          if (node && !node.stale && await this.backed(reader, node)) nodes.set(nodeId, node);
-          if (nodes.size >= MAX_START_NODES) { this.truncated(); break; }
+          const node = fetched.get(nodeId);
+          if (node && !node.stale && await this.backed(reader, node)) found.push([nodeId, node]);
+        }
+        return found;
+      }));
+      for (const found of batches) {
+        for (const [nodeId, node] of found) {
+          nodes.set(nodeId, node);
+          if (nodes.size >= MAX_START_NODES) break;
         }
         if (nodes.size >= MAX_START_NODES) break;
       }
@@ -336,21 +361,30 @@ export class GraphQuery {
       if (current.cost > (distance.get(key) ?? Infinity) || current.depth >= depthLimit) continue;
       const page = await reader.posting("adjacency", current.id, { limit: MAX_CANDIDATES });
       if (page.cursor) this.truncated();
-      const adjacent: GraphEdge[] = [];
+      const edgeIds: string[] = [];
+      const edgeSlots = MAX_EDGES - this.edges;
       for (const id of page.ids) {
         if (reader.remainingReads <= FINAL_EVIDENCE_READS) { this.truncated(); break; }
-        if (++this.edges > MAX_EDGES) { this.truncated(); break; }
-        const edge = await reader.getEdge(id);
+        if (edgeIds.length >= edgeSlots) { this.truncated(); break; }
+        edgeIds.push(id);
+      }
+      this.edges += edgeIds.length;
+      const fetchedEdges = await reader.getEdges(edgeIds);
+      const adjacent: GraphEdge[] = [];
+      for (const id of edgeIds) {
+        const edge = fetchedEdges.get(id);
         if (edge && !edge.stale && edge.isLatest !== false && Number.isFinite(edge.weight)) adjacent.push(edge);
       }
       adjacent.sort((a, b) => b.weight - a.weight || compareText(a.id, b.id));
+      const neighborIds = adjacent.map((edge) => edge.sourceNodeId === current.id ? edge.targetNodeId : edge.sourceNodeId);
+      const neighborNodes = await reader.getNodes(neighborIds);
       for (const edge of adjacent) {
         if (reader.remainingReads <= FINAL_EVIDENCE_READS) { this.truncated(); break; }
         if (edge.sourceNodeId !== current.id && edge.targetNodeId !== current.id) continue;
         const id = edge.sourceNodeId === current.id ? edge.targetNodeId : edge.sourceNodeId;
         const path = paths.get(key)!;
         if (path.some((step) => step.node.id === id)) continue;
-        const node = await reader.getNode(id);
+        const node = neighborNodes.get(id);
         if (!node || node.stale || !await this.backed(reader, edge) || !await this.backed(reader, node)) continue;
         const cost = current.cost + 1 / Math.max(edge.weight, 0.01);
         const nextKey = stateKey(id, current.depth + 1);

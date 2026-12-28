@@ -75,7 +75,7 @@ export class HybridSearch {
     private lexicalStore: LexicalStore | null = null,
     private vectorStore: VectorStore | null = null,
   ) {
-    this.graphRetrieval = new GraphRetrieval(kv, (id) => this.bm25.layerOf(id), (id) => this.bm25.sessionOf(id));
+    this.graphRetrieval = new GraphRetrieval(kv, (id) => this.bm25.layerOf(id), (id) => this.bm25.sessionOf(id), { cache: true });
   }
 
   async search(query: string, limit = 20, targetLayer: SearchLayer = "all", authorizeGraph?: GraphObservationAuthorization, request?: HybridSearchRequest): Promise<HybridSearchResult[]> {
