@@ -4,24 +4,24 @@ This fork runs AgentMemory 0.9.40 with PostgreSQL, Qdrant, Neo4j and Tantivy on 
 
 ## This fork's current numbers
 
-Measured on the full corpus of about 900k observations, 1,700 sessions and 3.4M graph records. Same benchmark harness, 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. Fork rows were rerun after the graph index migration and graph enrichment optimization, with `AGENTMEMORY_GRAPH_WEIGHT=0.3` and the full graph index enabled; stock 0.9.40 and 0.9.29 rows are saved baseline runs.
+Measured on the full corpus of about 900k observations, 1,700 sessions and 3.4M graph records. Same benchmark harness, 25 curated queries repeated 4 times (100 searches), 100 sequential observes, 10 thread mixed 12 second stress run. Fork rows were rerun after the graph index migration, graph retrieval batching and posting cache, and database memory tuning, with `AGENTMEMORY_GRAPH_WEIGHT=0.3` and the full graph index enabled; stock 0.9.40 and 0.9.29 rows are saved baseline runs.
 
 | Build | p50 | p95 | p99 | mean | Backend |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Stock 0.9.40 (default file state, BM25 only) | 651.2 ms | 3,422.7 ms | 4,432.5 ms | 909.9 ms | file state |
+| **This fork (graph enrichment enabled, warm query cache)** | **34.3 ms** | **109.0 ms** | **143.7 ms** | **43.1 ms** | PG + Qdrant + Neo4j + Tantivy |
 | 0.9.29 (old external backend setup) | 52.0 ms | 501.1 ms | 3,449.7 ms | 187.3 ms | PG + Qdrant + Neo4j + Tantivy |
-| **This fork (graph enrichment enabled, warm query cache)** | **34.2 ms** | **61.1 ms** | **76.0 ms** | **36.3 ms** | PG + Qdrant + Neo4j + Tantivy |
+| Stock 0.9.40 (default file state, BM25 only) | 651.2 ms | 3,422.7 ms | 4,432.5 ms | 909.9 ms | file state |
 
 | Build | Observe x100 p50 | Observe x100 total | Stress throughput | Stress p50 | Stress p95 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Stock 0.9.40 (file state) | 62.4 ms | 55.5 s | 6.0 ops/s | 1,614.6 ms | 3,969.8 ms |
+| **This fork (external backends)** | 429.6 ms | 53.5 s | **18.9 ops/s** | 415.8 ms | 1,291.2 ms |
 | 0.9.29 (external backends) | 133.9 ms | **19.8 s** | 11.6 ops/s | 666.9 ms | 2,495.5 ms |
-| **This fork (external backends)** | 443.7 to 2,025.1 ms | 67.9 to 204.6 s | **8.9 to 23.3 ops/s** | 386.3 to 1,742.6 ms | 1,314.2 to 2,128.0 ms |
+| Stock 0.9.40 (file state) | 62.4 ms | 55.5 s | 6.0 ops/s | 1,614.6 ms | 3,969.8 ms |
 
 | Build | recall@5 | MRR | Why |
 | --- | ---: | ---: | --- |
 | Stock 0.9.40 (file state) | **0.96** | **0.86** | In memory BM25 reads the full corpus |
-| 0.9.29 (external backends) | 0.64 | 0.54 | Tantivy holds 20,000 docs, Qdrant 39,757 vectors |
+| 0.9.29 (external backends) | 0.64 | 0.54 | Tantivy holds 20,000 docs, Qdrant 39,794 vectors |
 | **This fork (external backends)** | 0.64 | 0.475 | Same external indexes as 0.9.29 |
 
 The 102k observation staging run, operational costs, published competitor comparisons and the full methodology are in [README.md](../../README.md).
